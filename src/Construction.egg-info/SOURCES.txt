@@ -1,0 +1,6 @@
+pyproject.toml
+src/Construction.egg-info/PKG-INFO
+src/Construction.egg-info/SOURCES.txt
+src/Construction.egg-info/dependency_links.txt
+src/Construction.egg-info/requires.txt
+src/Construction.egg-info/top_level.txt
