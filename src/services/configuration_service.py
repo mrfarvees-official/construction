@@ -1,4 +1,3 @@
-
 from dataclasses import dataclass
 
 from src.core.exceptions import ConfigurationError
@@ -9,6 +8,7 @@ from src.infrastructure.database.local.models import (
     ConnectionProfile,
     HostConfig,
 )
+from src.infrastructure.database.providers import ConnectionSpec
 from src.repositories.local_configuration import LocalConfigurationRepository
 
 
@@ -38,15 +38,48 @@ class ConfigurationService:
             try:
                 mode = OperatingMode(config.mode)
             except ValueError as exc:
-                raise ConfigurationError(
-                    f"Unsupported operating mode: {config.mode}"
-                ) from exc
+                raise ConfigurationError(f"Unsupported operating mode: {config.mode}") from exc
 
             return ApplicationConfiguration(
                 mode=mode,
                 configured=config.configured,
                 active_profile_id=config.active_profile_id,
             )
+
+    def get_connection_spec(self) -> ConnectionSpec:
+        """Resolve the selected SQL backend or host/cloud API profile."""
+        with self.database.session() as session:
+            repository = LocalConfigurationRepository(session)
+            operating_config = repository.get_operating_config()
+
+            if operating_config is not None and operating_config.mode in {
+                OperatingMode.CLIENT.value,
+                OperatingMode.CLOUD.value,
+            }:
+                profile = (
+                    repository.get_profile(operating_config.active_profile_id)
+                    if operating_config.active_profile_id is not None
+                    else None
+                )
+                if profile is None or not profile.enabled:
+                    raise ConfigurationError(
+                        "The active API connection profile is missing or disabled."
+                    )
+                return ConnectionSpec(
+                    backend=profile.backend,
+                    options={
+                        "base_url": profile.base_url,
+                        "verify": profile.verify_tls,
+                    },
+                )
+
+            backend_setting = repository.get_setting("database.backend")
+            url_setting = repository.get_setting("database.url")
+            backend = backend_setting.value if backend_setting else "sqlite"
+            url = url_setting.value if url_setting else "sqlite:///business.db"
+            if not isinstance(backend, str) or not isinstance(url, str):
+                raise ConfigurationError("Database backend and URL settings must be strings.")
+            return ConnectionSpec(backend=backend, options={"url": url})
 
     def configure_mode(
         self,
@@ -58,9 +91,7 @@ class ConfigurationService:
 
             if mode in (OperatingMode.CLIENT, OperatingMode.CLOUD):
                 if active_profile_id is None:
-                    raise ConfigurationError(
-                        f"{mode.value} mode requires a connection profile."
-                    )
+                    raise ConfigurationError(f"{mode.value} mode requires a connection profile.")
 
                 profile = repository.get_profile(active_profile_id)
 
@@ -69,11 +100,7 @@ class ConfigurationService:
                         "The selected connection profile does not exist or is disabled."
                     )
 
-                expected_backend = (
-                    "host_api"
-                    if mode == OperatingMode.CLIENT
-                    else "cloud_api"
-                )
+                expected_backend = "host_api" if mode == OperatingMode.CLIENT else "cloud_api"
 
                 if profile.backend != expected_backend:
                     raise ConfigurationError(
@@ -156,12 +183,16 @@ class ConfigurationService:
         port: int = 8765,
         auto_start: bool = False,
         discovery_enabled: bool = True,
+        service_name: str = "Construction Host",
     ) -> None:
         if not 1 <= port <= 65535:
             raise ConfigurationError("Port must be between 1 and 65535.")
 
         if not bind_host.strip():
             raise ConfigurationError("Host bind address is required.")
+
+        if not service_name.strip():
+            raise ConfigurationError("Host service name is required.")
 
         with self.database.session() as session:
             repository = LocalConfigurationRepository(session)
@@ -174,6 +205,7 @@ class ConfigurationService:
             config.port = port
             config.auto_start = auto_start
             config.discovery_enabled = discovery_enabled
+            config.service_name = service_name.strip()
 
             repository.save_host_config(config)
 
@@ -188,6 +220,7 @@ class ConfigurationService:
                     "port": 8765,
                     "auto_start": False,
                     "discovery_enabled": True,
+                    "service_name": "Construction Host",
                 }
 
             return {
@@ -195,6 +228,7 @@ class ConfigurationService:
                 "port": config.port,
                 "auto_start": config.auto_start,
                 "discovery_enabled": config.discovery_enabled,
+                "service_name": config.service_name,
             }
 
     def save_client_settings(
