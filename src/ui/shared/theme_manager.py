@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication, QWidget
@@ -12,7 +13,7 @@ from src.services.configuration_service import ConfigurationService
 
 _LIGHT_COLORS = {
     name: str(LOCAL_SETTINGS[f"ui.colors.{name}"][0])
-    for name in ("accent", "background", "surface", "text", "muted_text", "border")
+    for name in ("accent", "background", "surface", "text", "muted_text", "border", "hover")
 }
 _DARK_COLORS = {
     "accent": "#84ADFF",
@@ -21,6 +22,7 @@ _DARK_COLORS = {
     "text": "#F2F4F7",
     "muted_text": "#98A2B3",
     "border": "#344054",
+    "hover": "#344054",
 }
 _COLOR_KEYS = {
     "accent": "ui.colors.accent",
@@ -29,6 +31,7 @@ _COLOR_KEYS = {
     "text": "ui.colors.text",
     "muted_text": "ui.colors.muted_text",
     "border": "ui.colors.border",
+    "hover": "ui.colors.hover",
 }
 MIN_FONT_SIZE = 8
 MAX_FONT_SIZE = 32
@@ -62,6 +65,7 @@ class ThemeManager:
                 "text": self._system_palette.color(QPalette.ColorRole.WindowText).name(),
                 "muted_text": self._system_palette.color(QPalette.ColorRole.PlaceholderText).name(),
                 "border": self._system_palette.color(QPalette.ColorRole.Mid).name(),
+                "hover": _LIGHT_COLORS["hover"],
             }
         return dict(_DARK_COLORS if theme == "dark" else _LIGHT_COLORS)
 
@@ -188,13 +192,18 @@ def _application_style(colors: Mapping[str, str], font_size: int) -> str:
     minimum_height = round(font_size * 2.2)
     arrow_padding = horizontal_padding + 28
     arrow_width = max(22, horizontal_padding + 8)
+    surface = QColor(colors["surface"])
+    arrow_suffix = "-on-dark" if surface.lightnessF() < 0.5 else ""
+    icon_directory = Path(__file__).with_name("icons")
+    arrow_down = (icon_directory / f"chevron-down{arrow_suffix}.svg").as_posix()
+    arrow_up = (icon_directory / f"chevron-up{arrow_suffix}.svg").as_posix()
     return f"""
     QWidget {{ color: {colors["text"]}; }}
     QMainWindow, QStackedWidget, QWidget#contentPanel, QWidget#authPage {{
         background: {colors["background"]};
     }}
     QLabel {{ background: transparent; }}
-    QFrame#sidebar, QFrame#settingsCard, QFrame#activityCard,
+    QFrame#sidebar, QFrame#authPanel, QFrame#settingsCard, QFrame#activityCard,
     QFrame#emptyPanel, QFrame#cloudPanel, QFrame#metricCard {{
         background: {colors["surface"]};
         border: 1px solid {colors["border"]};
@@ -202,6 +211,30 @@ def _application_style(colors: Mapping[str, str], font_size: int) -> str:
     }}
     QFrame#sidebar {{ border-top: 0; border-bottom: 0; border-left: 0; border-radius: 0; }}
     QFrame#profileCard {{ background: {colors["background"]}; border: 0; border-radius: 8px; }}
+    QToolButton#profileButton {{
+        color: {colors["text"]};
+        background: {colors["background"]};
+        border: 0;
+        border-radius: 8px;
+        padding: {vertical_padding}px 36px {vertical_padding}px {horizontal_padding}px;
+        text-align: left;
+        font-weight: 600;
+    }}
+    QToolButton#profileButton::menu-indicator {{
+        subcontrol-origin: padding;
+        subcontrol-position: right center;
+        width: 14px;
+        right: 12px;
+    }}
+    QToolButton#profileButton:hover {{ background: {colors["hover"]}; }}
+    QMenu {{
+        color: {colors["text"]};
+        background: {colors["surface"]};
+        border: 1px solid {colors["border"]};
+        padding: 4px;
+    }}
+    QMenu::item {{ padding: {vertical_padding}px 20px; border-radius: 4px; }}
+    QMenu::item:selected {{ color: {colors["accent_text"]}; background: {colors["accent"]}; }}
     QTabWidget::pane {{ background: transparent; border: 0; }}
     QLabel#heading, QLabel#brand {{ color: {colors["text"]}; }}
     QLabel#mutedText, QLabel#brandSubtitle, QLabel#sectionLabel {{ color: {colors["muted_text"]}; }}
@@ -236,7 +269,7 @@ def _application_style(colors: Mapping[str, str], font_size: int) -> str:
         text-align: left;
         padding: {vertical_padding}px {horizontal_padding}px;
     }}
-    QPushButton#sidebarNav:hover {{ background: {colors["background"]}; }}
+    QPushButton#sidebarNav:hover {{ background: {colors["hover"]}; }}
     QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QAbstractSpinBox {{
         color: {colors["text"]};
         background: {colors["surface"]};
@@ -254,12 +287,9 @@ def _application_style(colors: Mapping[str, str], font_size: int) -> str:
         border-left: 1px solid {colors["border"]};
     }}
     QComboBox::down-arrow {{
-        image: none;
-        width: 0;
-        height: 0;
-        border-left: 4px solid transparent;
-        border-right: 4px solid transparent;
-        border-top: 5px solid {colors["muted_text"]};
+        image: url("{arrow_down}");
+        width: 12px;
+        height: 12px;
     }}
     QSpinBox {{ padding-right: {arrow_padding}px; }}
     QSpinBox::up-button, QSpinBox::down-button {{
@@ -273,20 +303,14 @@ def _application_style(colors: Mapping[str, str], font_size: int) -> str:
     }}
     QSpinBox::down-button {{ subcontrol-position: bottom right; }}
     QSpinBox::up-arrow {{
-        image: none;
-        width: 0;
-        height: 0;
-        border-left: 4px solid transparent;
-        border-right: 4px solid transparent;
-        border-bottom: 5px solid {colors["muted_text"]};
+        image: url("{arrow_up}");
+        width: 12px;
+        height: 12px;
     }}
     QSpinBox::down-arrow {{
-        image: none;
-        width: 0;
-        height: 0;
-        border-left: 4px solid transparent;
-        border-right: 4px solid transparent;
-        border-top: 5px solid {colors["muted_text"]};
+        image: url("{arrow_down}");
+        width: 12px;
+        height: 12px;
     }}
     QCheckBox {{ color: {colors["text"]}; spacing: {horizontal_padding // 2}px; }}
     QCheckBox::indicator {{

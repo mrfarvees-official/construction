@@ -9,6 +9,7 @@ from PySide6.QtGui import QMoveEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
     QFormLayout,
+    QFrame,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -46,27 +47,30 @@ class AuthWindow(QMainWindow):
         self.theme_manager = ThemeManager(configuration_service)
         self.dashboard: DashboardView | None = None
         self.setWindowTitle("Construction")
-        self.resize(480, 440)
+        self.resize(560, 620)
         self.theme_manager.apply_saved(self)
 
         self.pages = QStackedWidget()
         self.setCentralWidget(self.pages)
         self.auth_pages = QStackedWidget()
         self._create_login_page()
+        self._create_reset_page()
         self._create_signup_page()
         self.auth_pages.setCurrentWidget(self.login_page)
         self.pages.addWidget(self.auth_pages)
         self.pages.setCurrentWidget(self.auth_pages)
+        self._center_on_current_screen()
 
     def _create_login_page(self) -> None:
         self.login_page = QWidget()
-        layout = QVBoxLayout(self.login_page)
-        layout.setContentsMargins(40, 36, 40, 36)
+        layout = self._create_centered_panel(self.login_page)
         title = QLabel("Sign in")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
 
         form = QFormLayout()
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(14)
         self.login_email = QLineEdit()
         self.login_email.setPlaceholderText("name@example.com")
         self.login_password = QLineEdit()
@@ -86,18 +90,61 @@ class AuthWindow(QMainWindow):
         signup_button = QPushButton("Create an account")
         signup_button.clicked.connect(self._show_signup)
         layout.addWidget(signup_button)
-        layout.addStretch()
+        change_password_button = QPushButton("Change password")
+        change_password_button.clicked.connect(self._show_change_password)
+        layout.addWidget(change_password_button)
         self.auth_pages.addWidget(self.login_page)
+
+    def _create_reset_page(self) -> None:
+        self.reset_page = QWidget()
+        layout = self._create_centered_panel(self.reset_page)
+        title = QLabel("Change local password")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(title)
+
+        form = QFormLayout()
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(14)
+        self.reset_email = QLineEdit()
+        self.reset_email.setPlaceholderText("name@example.com")
+        self.reset_current_password = QLineEdit()
+        self.reset_current_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.reset_current_password.setMaxLength(1024)
+        self.reset_password = QLineEdit()
+        self.reset_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.reset_password.setMaxLength(1024)
+        self.reset_confirmation = QLineEdit()
+        self.reset_confirmation.setEchoMode(QLineEdit.EchoMode.Password)
+        self.reset_confirmation.setMaxLength(1024)
+        form.addRow("Email", self.reset_email)
+        form.addRow("Current password", self.reset_current_password)
+        form.addRow("New password", self.reset_password)
+        form.addRow("Confirm password", self.reset_confirmation)
+        layout.addLayout(form)
+
+        self.reset_message = QLabel("Verify your current password to change this local account.")
+        self.reset_message.setWordWrap(True)
+        layout.addWidget(self.reset_message)
+
+        change_button = QPushButton("Change password")
+        change_button.setProperty("primary", True)
+        change_button.clicked.connect(self._change_password)
+        layout.addWidget(change_button)
+        login_button = QPushButton("Back to sign in")
+        login_button.clicked.connect(self._show_login)
+        layout.addWidget(login_button)
+        self.auth_pages.addWidget(self.reset_page)
 
     def _create_signup_page(self) -> None:
         self.signup_page = QWidget()
-        layout = QVBoxLayout(self.signup_page)
-        layout.setContentsMargins(40, 28, 40, 28)
+        layout = self._create_centered_panel(self.signup_page)
         title = QLabel("Create an account")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
 
         form = QFormLayout()
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(12)
         self.signup_name = QLineEdit()
         self.signup_email = QLineEdit()
         self.signup_email.setPlaceholderText("name@example.com")
@@ -113,7 +160,7 @@ class AuthWindow(QMainWindow):
         form.addRow("Confirm password", self.signup_confirmation)
         layout.addLayout(form)
 
-        self.signup_message = QLabel("Use a password with at least 12 characters.")
+        self.signup_message = QLabel("Enter a password.")
         self.signup_message.setWordWrap(True)
         layout.addWidget(self.signup_message)
 
@@ -124,8 +171,22 @@ class AuthWindow(QMainWindow):
         login_button = QPushButton("Back to sign in")
         login_button.clicked.connect(self._show_login)
         layout.addWidget(login_button)
-        layout.addStretch()
         self.auth_pages.addWidget(self.signup_page)
+
+    def _create_centered_panel(self, page: QWidget) -> QVBoxLayout:
+        page.setObjectName("authPage")
+        outer_layout = QVBoxLayout(page)
+        outer_layout.setContentsMargins(24, 24, 24, 24)
+        outer_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        panel = QFrame(page)
+        panel.setObjectName("authPanel")
+        panel.setFixedWidth(480)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(32, 30, 32, 30)
+        panel_layout.setSpacing(16)
+        outer_layout.addWidget(panel, alignment=Qt.AlignmentFlag.AlignCenter)
+        return panel_layout
 
     def _login(self) -> None:
         try:
@@ -175,14 +236,55 @@ class AuthWindow(QMainWindow):
             self.auth_pages.setCurrentWidget(self.login_page)
 
     def _show_signup(self) -> None:
-        self.signup_message.setText("Use a password with at least 12 characters.")
+        self.signup_message.setText("Enter a password.")
         self.auth_pages.setCurrentWidget(self.signup_page)
 
+    def _show_change_password(self) -> None:
+        self.reset_email.setText(self.login_email.text().strip())
+        self.reset_current_password.clear()
+        self.reset_password.clear()
+        self.reset_confirmation.clear()
+        self.reset_message.setText("Verify your current password to change this local account.")
+        self.auth_pages.setCurrentWidget(self.reset_page)
+
+    def _change_password(self) -> None:
+        if self.reset_password.text() != self.reset_confirmation.text():
+            self.reset_message.setText("The passwords do not match.")
+            return
+
+        try:
+            self.authentication_service.change_local_password(
+                self.reset_email.text(),
+                self.reset_current_password.text(),
+                self.reset_password.text(),
+            )
+        except AuthenticationError as exc:
+            self.reset_message.setText(str(exc))
+        except AuditLoggingError as exc:
+            self.reset_message.setText(str(exc))
+        except SQLAlchemyError:
+            logger.exception("Could not change a local account password.")
+            self.reset_message.setText(
+                "Password change failed because the user database is unavailable."
+            )
+        else:
+            self.login_email.setText(self.reset_email.text().strip())
+            self.login_password.clear()
+            self.reset_current_password.clear()
+            self.reset_password.clear()
+            self.reset_confirmation.clear()
+            self.login_message.setText("Password changed. Sign in with the new password.")
+            self.auth_pages.setCurrentWidget(self.login_page)
+
     def _show_login(self) -> None:
+        self.reset_current_password.clear()
+        self.reset_password.clear()
+        self.reset_confirmation.clear()
         self.login_message.clear()
         self.auth_pages.setCurrentWidget(self.login_page)
 
     def _show_dashboard(self, user: AuthenticatedUser) -> None:
+        self.showNormal()
         self.setMinimumSize(980, 650)
         self.resize(1280, 800)
         self.theme_manager.apply_saved(self)
@@ -195,19 +297,27 @@ class AuthWindow(QMainWindow):
         self.dashboard.logged_out.connect(self._show_authentication)
         self.pages.addWidget(self.dashboard)
         self.pages.setCurrentWidget(self.dashboard)
-        self._center_on_current_screen()
+        if self.configuration_service.get_setting("ui.start_maximized") is True:
+            self.showMaximized()
+        else:
+            self._center_on_current_screen()
 
     def _show_authentication(self) -> None:
         if self.dashboard is not None:
             self.pages.removeWidget(self.dashboard)
             self.dashboard.deleteLater()
             self.dashboard = None
+        self.showNormal()
         self.login_password.clear()
+        self.reset_current_password.clear()
+        self.reset_password.clear()
+        self.reset_confirmation.clear()
         self.login_message.clear()
         self.setMinimumSize(0, 0)
-        self.resize(480, 440)
+        self.resize(560, 620)
         self.theme_manager.apply_saved(self)
         self.pages.setCurrentWidget(self.auth_pages)
+        self._center_on_current_screen()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)

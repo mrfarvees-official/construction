@@ -36,11 +36,9 @@ def _startup_error_window(error: Exception, details: str) -> QMainWindow:
 def main() -> int:
     app = QApplication([])
     bootstrap = ApplicationBootstrap()
-    start_maximized = False
     try:
         bootstrap.initialize()
         data_controller = bootstrap.initialize_business_database()
-        start_maximized = bootstrap.configuration_service.get_setting("ui.start_maximized") is True
         window = AuthWindow(
             AuthenticationService(data_controller),
             bootstrap.configuration_service,
@@ -52,10 +50,7 @@ def main() -> int:
         window = _startup_error_window(exc, details)
 
     app.aboutToQuit.connect(bootstrap.shutdown)
-    if start_maximized:
-        window.showMaximized()
-    else:
-        window.show()
+    window.show()
     return app.exec()
 
 

@@ -6,20 +6,24 @@ import logging
 import re
 from collections.abc import Callable, Mapping
 
+from keyring.errors import KeyringError
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
     QComboBox,
+    QFileDialog,
     QFontComboBox,
     QFormLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -44,6 +48,12 @@ _DATABASE_BACKENDS = (
     ("SQL Server", "sqlserver"),
     ("Microsoft Access", "access"),
 )
+_DEFAULT_DATABASE_PORTS = {
+    "postgresql": 5432,
+    "mysql": 3306,
+    "mariadb": 3306,
+    "sqlserver": 1433,
+}
 
 
 class SettingsView(QWidget):
@@ -138,13 +148,19 @@ class _SettingsForm(QWidget):
         self.card_layout = QVBoxLayout(self.card)
         self.card_layout.setContentsMargins(24, 22, 24, 22)
         self.card_layout.setSpacing(18)
-        outer.addWidget(self.card)
+        self.card_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll_area.setWidget(self.card)
+        outer.addWidget(self.scroll_area, 1)
 
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setObjectName("mutedText")
         outer.addWidget(self.status)
-        outer.addStretch(1)
 
     def add_heading(self, title: str, description: str) -> None:
         heading = QLabel(title)
@@ -172,6 +188,7 @@ class _SettingsForm(QWidget):
         button.setProperty("primary", True)
         button.clicked.connect(callback)
         row.addWidget(button)
+        self.card_layout.addStretch(1)
         self.card_layout.addLayout(row)
 
     def setting(self, key: str, default: object) -> object:
@@ -275,6 +292,7 @@ class _AppearanceSettings(_SettingsForm):
         ("Primary text", "text"),
         ("Secondary text", "muted_text"),
         ("Borders", "border"),
+        ("Hover background", "hover"),
     )
 
     def __init__(
@@ -359,6 +377,7 @@ class _AppearanceSettings(_SettingsForm):
         add_pair(3, 0, "Primary text", color_rows["text"])
         add_pair(3, 1, "Secondary text", color_rows["muted_text"])
         add_pair(4, 0, "Borders", color_rows["border"])
+        add_pair(4, 1, "Hover background", color_rows["hover"])
         self.theme.currentIndexChanged.connect(self._theme_changed)
         self.add_save_button(self._save)
 
@@ -486,37 +505,278 @@ class _DatabaseSettings(_SettingsForm):
         super().__init__(configuration_service, audit_log, "database")
         self.add_heading(
             "Business database",
-            "Choose the database used for projects and user accounts. Connection changes take "
-            "effect after restarting the application.",
+            "Configure a local SQLite file or a server database. Passwords are stored in the "
+            "operating system credential manager. Connection changes take effect after restarting "
+            "the application.",
         )
-        form = self.add_form()
+        form = QGridLayout()
+        form.setHorizontalSpacing(24)
+        form.setVerticalSpacing(14)
+        form.setColumnStretch(0, 1)
+        form.setColumnStretch(1, 1)
+        self.form_layout = form
+        self.card_layout.addLayout(form)
 
         self.backend = QComboBox()
         for label, key in _DATABASE_BACKENDS:
             self.backend.addItem(label, key)
         current_backend = self.configuration_service.get_setting("database.backend") or "sqlite"
         _set_combo_value(self.backend, current_backend)
-
-        self.url = QLineEdit()
-        self.url.setEchoMode(QLineEdit.EchoMode.Password)
-        self.url.setPlaceholderText("sqlite:///business.db")
+        self.backend.setMinimumWidth(180)
+        backend_field = QWidget()
+        backend_layout = QVBoxLayout(backend_field)
+        backend_layout.setContentsMargins(0, 0, 0, 0)
+        backend_layout.setSpacing(6)
+        backend_layout.addWidget(QLabel("Database type"))
+        backend_layout.addWidget(self.backend)
+        form.addWidget(backend_field, 0, 0, 1, 2)
+        connection_mode = self.configuration_service.get_setting("database.connection_mode")
+        structured_connection = connection_mode == "fields"
         current_url = self.configuration_service.get_setting("database.url")
-        if isinstance(current_url, str):
-            self.url.setText(current_url)
-        self.reveal_url = QCheckBox("Show URL")
-        self.reveal_url.toggled.connect(self._toggle_url_visibility)
-        url_field = QVBoxLayout()
-        url_field.addWidget(self.url)
-        url_field.addWidget(self.reveal_url)
+        legacy_url = None
+        if isinstance(current_url, str) and not structured_connection:
+            try:
+                legacy_url = make_url(current_url)
+            except ArgumentError:
+                self.status.setText(
+                    "The saved connection URL is invalid. Enter the connection details below."
+                )
+                self.status.setProperty("status", "error")
+        legacy_access_options: dict[str, str] = {}
+        if legacy_url is not None and current_backend == "access":
+            odbc_connection = legacy_url.query.get("odbc_connect")
+            if isinstance(odbc_connection, str):
+                legacy_access_options = _parse_odbc_connection_string(odbc_connection)
+        self._legacy_password = (
+            legacy_url.password
+            if legacy_url is not None and legacy_url.password
+            else legacy_access_options.get("PWD")
+        )
+        self._password_configured = self.configuration_service.get_setting(
+            "database.password_configured"
+        ) is True or bool(self._legacy_password)
+        password_reference = self.configuration_service.get_setting("database.password_reference")
+        if not isinstance(password_reference, str) or not password_reference.strip():
+            password_reference = "business-database"
+        self._password_reference: str = password_reference
+
+        self.sqlite_file = QLineEdit()
+        self.sqlite_file.setPlaceholderText("business.db")
+        self.sqlite_browse = QPushButton("Browse...")
+        self.sqlite_browse.clicked.connect(self._browse_sqlite_file)
+        sqlite_file_row = QWidget()
+        sqlite_file_layout = QHBoxLayout(sqlite_file_row)
+        sqlite_file_layout.setContentsMargins(0, 0, 0, 0)
+        sqlite_file_layout.setSpacing(12)
+        sqlite_file_layout.addWidget(self.sqlite_file, 1)
+        sqlite_file_layout.addWidget(self.sqlite_browse)
+        sqlite_form = QGridLayout()
+        sqlite_form.setContentsMargins(0, 0, 0, 0)
+        sqlite_form.setVerticalSpacing(6)
+        sqlite_form.addWidget(QLabel("Database file"), 0, 0, 1, 2)
+        sqlite_form.addWidget(sqlite_file_row, 1, 0, 1, 2)
+        sqlite_form.setColumnStretch(0, 1)
+        sqlite_form.setColumnStretch(1, 1)
+        self.sqlite_fields = QWidget()
+        self.sqlite_fields.setLayout(sqlite_form)
+        form.addWidget(self.sqlite_fields, 1, 0, 1, 2)
+
+        saved_name = self.configuration_service.get_setting("database.name")
+        current_name = (
+            saved_name
+            if structured_connection and isinstance(saved_name, str)
+            else legacy_url.database
+            if legacy_url is not None
+            else saved_name
+        )
+        self.sqlite_file.setText(
+            str(current_name) if isinstance(current_name, str) else "business.db"
+        )
+
+        self.server_fields = QWidget()
+        server_form = QGridLayout(self.server_fields)
+        server_form.setContentsMargins(0, 0, 0, 0)
+        server_form.setHorizontalSpacing(24)
+        server_form.setVerticalSpacing(6)
+        server_form.setColumnStretch(0, 1)
+        server_form.setColumnStretch(1, 1)
+        server_form.setColumnMinimumWidth(0, 150)
+        server_form.setColumnMinimumWidth(1, 150)
+        self.host = QLineEdit()
+        saved_host = self.configuration_service.get_setting("database.host")
+        current_host = (
+            saved_host
+            if structured_connection and isinstance(saved_host, str)
+            else legacy_url.host
+            if legacy_url is not None
+            else "localhost"
+        )
+        self.host.setText(current_host if isinstance(current_host, str) else "localhost")
+        self.port = QSpinBox()
+        self.port.setRange(1, 65535)
+        saved_port = self.configuration_service.get_setting("database.port")
+        current_port = (
+            saved_port
+            if structured_connection
+            and isinstance(saved_port, int)
+            and not isinstance(saved_port, bool)
+            else legacy_url.port
+            if legacy_url is not None
+            else None
+        )
+        self.port.setValue(
+            current_port
+            if isinstance(current_port, int) and not isinstance(current_port, bool)
+            else _DEFAULT_DATABASE_PORTS.get(str(current_backend), 5432)
+        )
+        self.host.setMinimumWidth(150)
+        self.port.setMinimumWidth(150)
+        self._port_is_default = current_port is None or current_port == _DEFAULT_DATABASE_PORTS.get(
+            str(current_backend)
+        )
+        self.port.valueChanged.connect(self._port_changed)
+        self.database_name = QLineEdit()
+        self.database_name.setPlaceholderText("Database name")
+        if isinstance(current_name, str) and structured_connection:
+            self.database_name.setText(current_name)
+        elif (
+            legacy_url is not None
+            and legacy_url.database
+            and current_backend not in {"sqlite", "access"}
+        ):
+            self.database_name.setText(legacy_url.database)
+
+        self.username = QLineEdit()
+        saved_username = self.configuration_service.get_setting("database.username")
+        current_username = (
+            saved_username
+            if structured_connection and isinstance(saved_username, str)
+            else legacy_access_options.get("UID", "")
+            if current_backend == "access"
+            else legacy_url.username
+            if legacy_url is not None
+            else ""
+        )
+        if isinstance(current_username, str):
+            self.username.setText(current_username)
+
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password.setPlaceholderText(
+            "Leave blank to keep the saved password"
+            if self._password_configured
+            else "Required for server databases"
+        )
+        self.show_password = QCheckBox("Show password")
+        self.show_password.toggled.connect(self._toggle_password_visibility)
+        self.credentials_fields = QWidget()
+        credentials_form = QGridLayout(self.credentials_fields)
+        credentials_form.setContentsMargins(0, 0, 0, 0)
+        credentials_form.setHorizontalSpacing(24)
+        credentials_form.setVerticalSpacing(6)
+        credentials_form.setColumnStretch(0, 1)
+        credentials_form.setColumnStretch(1, 1)
+        credentials_form.setColumnMinimumWidth(0, 150)
+        credentials_form.setColumnMinimumWidth(1, 150)
+        credentials_form.addWidget(QLabel("Username"), 0, 0)
+        credentials_form.addWidget(QLabel("Password"), 0, 1)
+        credentials_form.addWidget(self.username, 1, 0)
+        credentials_form.addWidget(self.password, 1, 1)
+        credentials_form.addWidget(self.show_password, 2, 1)
+
+        self.sqlserver_driver = QComboBox()
+        self.sqlserver_driver.setEditable(True)
+        self.sqlserver_driver.addItems(
+            ("ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server")
+        )
+        saved_sqlserver_driver = self.configuration_service.get_setting("database.sqlserver_driver")
+        if isinstance(saved_sqlserver_driver, str):
+            self.sqlserver_driver.setCurrentText(saved_sqlserver_driver)
+        self.sqlserver_driver_row = QWidget()
+        driver_row_layout = QVBoxLayout(self.sqlserver_driver_row)
+        driver_row_layout.setContentsMargins(0, 0, 0, 0)
+        self.sqlserver_driver_label = QLabel("SQL Server ODBC driver")
+        driver_row_layout.addWidget(self.sqlserver_driver_label)
+        driver_row_layout.addWidget(self.sqlserver_driver)
+
+        self.server_label = QLabel("Server")
+        self.port_label = QLabel("Port")
+        self.database_name_label = QLabel("Database name")
+        server_form.addWidget(self.server_label, 0, 0)
+        server_form.addWidget(self.port_label, 0, 1)
+        server_form.addWidget(self.host, 1, 0)
+        server_form.addWidget(self.port, 1, 1)
+        server_form.addWidget(self.database_name_label, 2, 0, 1, 2)
+        server_form.addWidget(self.database_name, 3, 0, 1, 2)
+        server_form.addWidget(self.sqlserver_driver_row, 4, 0, 1, 2)
+        form.addWidget(self.server_fields, 2, 0, 1, 2)
+
+        self.access_fields = QWidget()
+        access_form = QGridLayout(self.access_fields)
+        access_form.setContentsMargins(0, 0, 0, 0)
+        access_form.setVerticalSpacing(6)
+        access_form.setColumnStretch(0, 1)
+        access_form.setColumnStretch(1, 1)
+        self.access_file = QLineEdit()
+        self.access_file.setPlaceholderText("Path to .mdb or .accdb file")
+        saved_access_file = self.configuration_service.get_setting("database.access_file")
+        if (
+            structured_connection
+            and isinstance(saved_access_file, str)
+            and saved_access_file.strip()
+        ):
+            self.access_file.setText(saved_access_file)
+        elif legacy_access_options.get("DBQ"):
+            self.access_file.setText(legacy_access_options["DBQ"])
+        elif legacy_url is not None and legacy_url.database:
+            self.access_file.setText(legacy_url.database)
+        self.access_browse = QPushButton("Browse...")
+        self.access_browse.clicked.connect(self._browse_access_file)
+        access_file_row = QWidget()
+        access_file_layout = QHBoxLayout(access_file_row)
+        access_file_layout.setContentsMargins(0, 0, 0, 0)
+        access_file_layout.setSpacing(12)
+        access_file_layout.addWidget(self.access_file, 1)
+        access_file_layout.addWidget(self.access_browse)
+        self.access_driver = QComboBox()
+        self.access_driver.setEditable(True)
+        self.access_driver.addItem("Microsoft Access Driver (*.mdb, *.accdb)")
+        saved_access_driver = self.configuration_service.get_setting("database.access_driver")
+        if structured_connection and isinstance(saved_access_driver, str):
+            self.access_driver.setCurrentText(saved_access_driver)
+        elif legacy_access_options.get("DRIVER"):
+            self.access_driver.setCurrentText(legacy_access_options["DRIVER"])
+        elif isinstance(saved_access_driver, str):
+            self.access_driver.setCurrentText(saved_access_driver)
+        access_note = QLabel(
+            "Access requires a compatible SQLAlchemy dialect, pyodbc, and an installed ODBC "
+            "driver. The driver and application must have matching 32/64-bit architecture."
+        )
+        access_note.setObjectName("mutedText")
+        access_note.setWordWrap(True)
+        access_form.addWidget(QLabel("Access database file"), 0, 0, 1, 2)
+        access_form.addWidget(access_file_row, 1, 0, 1, 2)
+        access_form.addWidget(QLabel("Access ODBC driver"), 2, 0, 1, 2)
+        access_form.addWidget(self.access_driver, 3, 0, 1, 2)
+        access_form.addWidget(access_note, 4, 0, 1, 2)
+        form.addWidget(self.access_fields, 3, 0, 1, 2)
+        form.addWidget(self.credentials_fields, 4, 0, 1, 2)
+
+        self.backend.currentIndexChanged.connect(self._backend_changed)
+        self._backend_changed()
 
         self.pool_pre_ping = QCheckBox("Check connections before use")
         self.pool_recycle = QSpinBox()
         self.pool_recycle.setRange(-1, 86400)
         self.pool_recycle.setSuffix(" seconds")
-        form.addRow("Database type", self.backend)
-        form.addRow("Connection URL", url_field)
-        form.addRow("", self.pool_pre_ping)
-        form.addRow("Connection recycle", self.pool_recycle)
+        self.pool_fields = QWidget()
+        pool_form = QGridLayout(self.pool_fields)
+        pool_form.setContentsMargins(0, 0, 0, 0)
+        pool_form.setVerticalSpacing(6)
+        pool_form.addWidget(self.pool_pre_ping, 0, 0, 1, 2)
+        pool_form.addWidget(QLabel("Connection recycle"), 1, 0, 1, 2)
+        pool_form.addWidget(self.pool_recycle, 2, 0, 1, 2)
+        form.addWidget(self.pool_fields, 5, 0, 1, 2)
 
         pre_ping = self.configuration_service.get_setting("database.pool_pre_ping")
         self.pool_pre_ping.setChecked(pre_ping if isinstance(pre_ping, bool) else True)
@@ -524,40 +784,136 @@ class _DatabaseSettings(_SettingsForm):
         self.pool_recycle.setValue(recycle if isinstance(recycle, int) else 1800)
         self.add_save_button(self._save)
 
-    def _toggle_url_visibility(self, visible: bool) -> None:
-        self.url.setEchoMode(QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password)
+    def _port_changed(self) -> None:
+        self._port_is_default = False
+
+    def _backend_changed(self) -> None:
+        backend = self.backend.currentData()
+        backend_name = backend if isinstance(backend, str) else "sqlite"
+        self.sqlite_fields.setVisible(backend_name == "sqlite")
+        self.server_fields.setVisible(backend_name not in {"sqlite", "access"})
+        self.access_fields.setVisible(backend_name == "access")
+        self.credentials_fields.setVisible(backend_name != "sqlite")
+        self.sqlserver_driver_row.setVisible(backend_name == "sqlserver")
+        self.password.setPlaceholderText(
+            "Optional for protected database files"
+            if backend_name == "access"
+            else "Leave blank to keep the saved password"
+            if self._password_configured
+            else "Required for server databases"
+        )
+
+        default_port = _DEFAULT_DATABASE_PORTS.get(backend_name)
+        if default_port is not None and self._port_is_default:
+            was_blocked = self.port.blockSignals(True)
+            self.port.setValue(default_port)
+            self.port.blockSignals(was_blocked)
+
+    def _toggle_password_visibility(self, visible: bool) -> None:
+        self.password.setEchoMode(
+            QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+        )
+
+    def _browse_sqlite_file(self) -> None:
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "Choose SQLite database file",
+            self.sqlite_file.text(),
+            "SQLite database (*.db *.sqlite *.sqlite3);;All files (*)",
+        )
+        if filename:
+            self.sqlite_file.setText(filename)
+
+    def _browse_access_file(self) -> None:
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose Microsoft Access database file",
+            self.access_file.text(),
+            "Access database (*.mdb *.accdb);;All files (*)",
+        )
+        if filename:
+            self.access_file.setText(filename)
+
+    def _show_validation_error(self, message: str) -> None:
+        self.status.setText(message)
+        self.status.setProperty("status", "error")
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
 
     def _save(self) -> None:
         backend = self.backend.currentData()
-        url = self.url.text().strip()
-        if not isinstance(backend, str) or not url:
-            self.status.setText("Select a database type and enter its connection URL.")
-            self.status.setProperty("status", "error")
-            self.status.style().unpolish(self.status)
-            self.status.style().polish(self.status)
+        if not isinstance(backend, str):
+            self._show_validation_error("Select a database type.")
             return
-        try:
-            url_backend = make_url(url).get_backend_name()
-        except ArgumentError:
-            self.status.setText("Enter a valid SQLAlchemy connection URL.")
-            self.status.setProperty("status", "error")
-            self.status.style().unpolish(self.status)
-            self.status.style().polish(self.status)
-            return
-
-        expected_backend = {"sqlserver": "mssql"}.get(backend, backend)
-        if url_backend != expected_backend:
-            self.status.setText(
-                f"The URL uses the {url_backend} dialect, but {backend} is selected."
+        password = None
+        if backend != "sqlite":
+            password = self.password.text() or self._legacy_password
+        username = self.username.text().strip()
+        values: dict[str, object]
+        if backend == "sqlite":
+            database_name = self.sqlite_file.text().strip()
+            if not database_name:
+                self._show_validation_error("Select or enter a SQLite database file.")
+                return
+            url = ConfigurationService.build_database_url(
+                backend,
+                database_name=database_name,
             )
-            self.status.setProperty("status", "error")
-            self.status.style().unpolish(self.status)
-            self.status.style().polish(self.status)
-            return
+        elif backend == "access":
+            database_name = self.access_file.text().strip()
+            if not database_name.lower().endswith((".mdb", ".accdb")):
+                self._show_validation_error("Select a valid .mdb or .accdb Access database file.")
+                return
+            try:
+                url = ConfigurationService.build_database_url(
+                    backend,
+                    database_name=database_name,
+                    username=username,
+                    access_file=database_name,
+                    access_driver=self.access_driver.currentText().strip(),
+                )
+            except ConfigurationError as exc:
+                self._show_validation_error(str(exc))
+                return
+        else:
+            database_name = self.database_name.text().strip()
+            host = self.host.text().strip()
+            if not database_name or not username or not host:
+                self._show_validation_error(
+                    "Enter the server, database name, and username for this SQL backend."
+                )
+                return
+            if not password and not self._password_configured:
+                self._show_validation_error("Enter a password for this SQL backend.")
+                return
+            try:
+                url = ConfigurationService.build_database_url(
+                    backend,
+                    database_name=database_name,
+                    host=host,
+                    port=self.port.value(),
+                    username=username,
+                    sqlserver_driver=self.sqlserver_driver.currentText().strip(),
+                )
+            except ConfigurationError as exc:
+                self._show_validation_error(str(exc))
+                return
 
+        reference = self._password_reference
+        password_configured = backend != "sqlite" and (self._password_configured or bool(password))
         values = {
             "database.backend": backend,
-            "database.url": url,
+            "database.connection_mode": "fields",
+            "database.url": url.render_as_string(hide_password=True),
+            "database.name": database_name,
+            "database.host": self.host.text().strip(),
+            "database.port": self.port.value(),
+            "database.username": username if backend != "sqlite" else "",
+            "database.password_reference": reference,
+            "database.password_configured": password_configured,
+            "database.access_file": self.access_file.text().strip() if backend == "access" else "",
+            "database.access_driver": self.access_driver.currentText().strip(),
+            "database.sqlserver_driver": self.sqlserver_driver.currentText().strip(),
             "database.pool_pre_ping": self.pool_pre_ping.isChecked(),
             "database.pool_recycle_seconds": self.pool_recycle.value(),
         }
@@ -565,6 +921,11 @@ class _DatabaseSettings(_SettingsForm):
         before = {
             "backend": self.configuration_service.get_setting("database.backend") or "sqlite",
             "url_configured": bool(before_url),
+            "database_name": self.configuration_service.get_setting("database.name"),
+            "host": self.configuration_service.get_setting("database.host"),
+            "port": self.configuration_service.get_setting("database.port"),
+            "username": self.configuration_service.get_setting("database.username"),
+            "password_configured": self._password_configured,
             "pool_pre_ping": self.configuration_service.get_setting("database.pool_pre_ping"),
             "pool_recycle_seconds": self.configuration_service.get_setting(
                 "database.pool_recycle_seconds"
@@ -572,16 +933,45 @@ class _DatabaseSettings(_SettingsForm):
         }
         after = {
             "backend": values["database.backend"],
-            "url_configured": bool(values["database.url"]),
+            "url_configured": True,
+            "database_name": values["database.name"],
+            "host": values["database.host"],
+            "port": values["database.port"],
+            "username": values["database.username"],
+            "password_configured": values["database.password_configured"],
             "pool_pre_ping": values["database.pool_pre_ping"],
             "pool_recycle_seconds": values["database.pool_recycle_seconds"],
         }
-        self.save(
+
+        settings_persisted = False
+
+        def persist_database_settings() -> None:
+            nonlocal settings_persisted
+            if password:
+                try:
+                    self.configuration_service.credential_service.store(reference, password)
+                except KeyringError as exc:
+                    raise ConfigurationError(
+                        "The database password could not be saved to the OS credential manager."
+                    ) from exc
+            self.configuration_service.set_settings(values)
+            settings_persisted = True
+
+        saved = self.save(
             "database",
             before,
             after,
-            lambda: self.configuration_service.set_settings(values),
+            persist_database_settings,
         )
+        if saved or settings_persisted:
+            self._password_configured = password_configured
+            self._legacy_password = None
+            self.password.clear()
+            self.password.setPlaceholderText(
+                "Leave blank to keep the saved password"
+                if self._password_configured
+                else "Required for server databases"
+            )
 
 
 class _HostSettings(_SettingsForm):
@@ -705,3 +1095,37 @@ def _set_combo_value(combo: QComboBox, value: object) -> None:
 
 def _as_int(value: object, default: int) -> int:
     return value if isinstance(value, int) else default
+
+
+def _parse_odbc_connection_string(connection_string: str) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    value: list[str] = []
+    braced = False
+    index = 0
+
+    def save_field() -> None:
+        field = "".join(value).strip()
+        key, separator, field_value = field.partition("=")
+        if separator:
+            fields[key.strip().upper()] = field_value.strip()
+        value.clear()
+
+    while index < len(connection_string):
+        character = connection_string[index]
+        if character == "}" and braced and index + 1 < len(connection_string):
+            if connection_string[index + 1] == "}":
+                value.append("}")
+                index += 2
+                continue
+        if character == "{":
+            braced = True
+        elif character == "}" and braced:
+            braced = False
+        elif character == ";" and not braced:
+            save_field()
+        else:
+            value.append(character)
+        index += 1
+
+    save_field()
+    return fields

@@ -14,13 +14,33 @@ LOCAL_SETTINGS: dict[str, tuple[object, str | None]] = {
     "ui.colors.text": ("#172B4D", "Application primary text color"),
     "ui.colors.muted_text": ("#667085", "Application secondary text color"),
     "ui.colors.border": ("#EAECF0", "Application border color"),
+    "ui.colors.hover": ("#EEF2F6", "Application control hover color"),
     "ui.language": ("en", "Application language"),
     "ui.start_maximized": (False, "Open the application maximized"),
     "ui.confirm_destructive_actions": (True, "Confirm destructive actions"),
     # Business data connection. Keep secrets in CredentialService/keyring and
-    # reference them from connection profiles instead of storing passwords here.
+    # store only their reference here.
     "database.backend": ("sqlite", "Business database provider"),
+    "database.connection_mode": ("url", "Business database connection configuration mode"),
     "database.url": ("sqlite:///business.db", "Business database connection URL"),
+    "database.name": ("", "Business database name or SQLite file path"),
+    "database.host": ("localhost", "Business database server host"),
+    "database.port": (5432, "Business database server port"),
+    "database.username": ("", "Business database username"),
+    "database.password_reference": (
+        "business-database",
+        "Reference for the business database password in the OS credential manager",
+    ),
+    "database.password_configured": (False, "Whether a business database password is stored"),
+    "database.access_file": ("", "Microsoft Access database file path"),
+    "database.access_driver": (
+        "Microsoft Access Driver (*.mdb, *.accdb)",
+        "Microsoft Access ODBC driver name",
+    ),
+    "database.sqlserver_driver": (
+        "ODBC Driver 18 for SQL Server",
+        "SQL Server ODBC driver name",
+    ),
     "database.pool_pre_ping": (True, "Check database connections before use"),
     "database.pool_recycle_seconds": (
         1800,
@@ -30,13 +50,13 @@ LOCAL_SETTINGS: dict[str, tuple[object, str | None]] = {
     "host.bind_host": ("127.0.0.1", "Address used by the host API"),
     "host.port": (8765, "Port used by the host API"),
     "host.auto_start": (False, "Start the host service with the application"),
-    "host.discovery_enabled": (True, "Advertise the host for network discovery"),
+    "host.discovery_enabled": (False, "Advertise the host for network discovery"),
     "host.service_name": (
         "Construction Host",
         "Name advertised for the host service",
     ),
     # Client connection defaults.
-    "client.auto_reconnect": (True, "Reconnect automatically after connection loss"),
+    "client.auto_reconnect": (False, "Reconnect automatically after connection loss"),
     "client.discovery_enabled": (True, "Discover hosts on the local network"),
     "client.connection_timeout": (10, "Client connection timeout in seconds"),
     "client.reconnect_interval": (5, "Seconds between reconnection attempts"),

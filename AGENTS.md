@@ -63,6 +63,31 @@
   migration environment and use portable text snapshots rather than vendor JSON
   types.
 
+## Authentication and password recovery
+
+- Password recovery is currently local-only. Keep it on the SQL authentication
+  path and do not route it through the host or cloud API until a cloud recovery
+  design is implemented.
+- Local password changes must verify the current password and hash the new
+  password with the existing Argon2 service. Never store or write a password,
+  password confirmation, or password hash into audit snapshots or metadata.
+  Audit changes as a user update and keep only non-secret state in snapshots.
+- Cloud password recovery requires verified account email and a server-side,
+  single-use, expiring reset token delivered by the configured email provider.
+  Keep account-existence responses generic, rate-limit requests and token
+  attempts, and audit request, verification, and password update outcomes.
+- Record future work in the root `TODO.md` using this structure:
+
+  ```yaml
+  todo:
+    - feature: Short feature name
+      dependency:
+        - Required service or feature
+  ```
+
+- Update the matching TODO entry when implementation starts and remove it only
+  after its dependencies and feature are complete.
+
 ## Git commits
 
 - Do not add co-author attribution or `Co-authored-by` trailers to commit
@@ -74,14 +99,19 @@
   feature's views and supporting UI components together; put reusable UI
   components used by multiple features under `src/ui/shared/`.
 - The signed-in shell uses a fixed 240-260 px sidebar and a central panel that
-  switches views when navigation items are selected. Keep Settings pinned to
-  the bottom of the sidebar.
+  switches views when navigation items are selected. Put Settings and Sign out
+  in the profile button menu at the bottom of the sidebar.
 - Settings has top-level Local, Cloud, and Appearance tabs. Switching Local
   and Cloud changes only the visible settings scope; it must not change the
   app's configured operating mode. Keep Cloud settings as an explicit empty
   state until implemented.
 - Group Local settings into horizontally tabbed sections. Prefer clean,
   space-efficient white panels, clear labels, and consistent spacing.
+- Keep settings forms inside content-sized scroll areas so long forms remain
+  usable in short or narrow windows. Never allow labels, inputs, or buttons to
+  overlap; align fields consistently and give paired fields equal-width
+  columns. Let vertical and horizontal scrollbars appear only when content
+  exceeds the available viewport.
 - Keep application-wide theme and palette behavior in the shared UI layer.
   Settings' Appearance tab must apply saved theme and color values across all
   existing and newly opened panels; avoid hard-coded foreground/background

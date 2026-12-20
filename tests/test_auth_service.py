@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 from alembic import command
 from alembic.config import Config
+from PySide6.QtWidgets import QFrame
 from src.infrastructure.database.providers import ConnectionSpec
 from src.services.auth_service import AuthenticationError, AuthenticationService
 from src.services.data_controller import DataController
@@ -70,14 +71,24 @@ def test_successful_login_opens_dashboard(qtbot, authentication_service, tmp_pat
     local_database.initialize()
     LocalBase.metadata.create_all(local_database.engine)
     configuration_service = ConfigurationService(local_database)
+    configuration_service.set_setting("ui.start_maximized", True)
     window = AuthWindow(service, configuration_service)
     qtbot.addWidget(window)
     try:
+        window.show()
+        qtbot.wait(10)
+        assert not window.isMaximized()
+        login_panel = window.login_page.findChild(QFrame, "authPanel")
+        assert login_panel is not None
+        assert login_panel.width() == 480
+        assert abs(login_panel.geometry().center().x() - window.login_page.rect().center().x()) <= 1
+
         window.login_email.setText("riley@example.com")
         window.login_password.setText(PASSWORD)
 
         window._login()
 
+        assert window.isMaximized()
         assert window.dashboard is not None
         assert window.dashboard.page_stack.currentWidget() is window.dashboard.pages["Dashboard"]
         assert window.pages.currentWidget() is window.dashboard

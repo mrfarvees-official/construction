@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 import httpx
 from sqlalchemy import MetaData, Table, create_engine, delete, insert, select, text, update
-from sqlalchemy.engine import CursorResult, Engine
+from sqlalchemy.engine import URL, CursorResult, Engine
 from sqlalchemy.orm import sessionmaker
 
 SQL_DATABASE_BACKENDS = ("sqlite", "mysql", "postgresql", "mariadb", "access", "sqlserver")
@@ -40,7 +40,7 @@ class DataProvider(Protocol):
 class SqlAlchemyProvider:
     """SQL provider; works with SQLAlchemy-supported local or remote engines."""
 
-    def __init__(self, url: str, **engine_options: Any) -> None:
+    def __init__(self, url: str | URL, **engine_options: Any) -> None:
         engine_options.setdefault("pool_pre_ping", True)
         self.engine: Engine = create_engine(url, **engine_options)
         self.sessions = sessionmaker(self.engine, expire_on_commit=False)

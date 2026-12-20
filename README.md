@@ -71,6 +71,16 @@ Passwords are hashed with Argon2 and are never stored as plaintext. Keep
 database passwords in the operating system keyring through `CredentialService`,
 not in `local_settings.py`.
 
+The Local > Database settings form takes a SQLite file path, or server
+connection fields (host, port, database name, username, and password) for
+PostgreSQL, MySQL, MariaDB, and SQL Server. The password is saved to the OS
+credential manager; a blank password field preserves the saved secret.
+SQL Server additionally requires an installed ODBC driver, selected in the
+form. Microsoft Access uses an `.mdb` or `.accdb` file and an editable ODBC
+driver name. Access may use optional workgroup credentials and requires a
+compatible SQLAlchemy dialect, `pyodbc`, and an installed Access ODBC driver;
+the driver and application must have matching 32/64-bit architecture.
+
 The Settings view has Local, Cloud, and Appearance tabs. Switching Local and
 Cloud changes only the visible settings scope, not the app's configured
 operating mode. Local settings are grouped under General, Database, Host, and

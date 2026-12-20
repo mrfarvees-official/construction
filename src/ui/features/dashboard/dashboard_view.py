@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from pathlib import Path
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -104,32 +110,29 @@ class DashboardView(QWidget):
         separator.setFrameShape(QFrame.Shape.HLine)
         layout.addWidget(separator)
 
-        settings_button = QPushButton("Settings")
-        settings_button.setObjectName("sidebarNav")
-        settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        settings_button.clicked.connect(self._on_navigation_clicked)
-        self.navigation_buttons["Settings"] = settings_button
-        layout.addWidget(settings_button)
-
-        profile = QFrame()
-        profile.setObjectName("profileCard")
-        profile_layout = QVBoxLayout(profile)
-        profile_layout.setContentsMargins(10, 10, 10, 10)
-        name = QLabel(self.user.full_name)
-        name.setStyleSheet("font-weight: 600;")
-        email = QLabel(self.user.email)
-        email.setObjectName("mutedText")
-        email.setStyleSheet("font-size: 11px;")
-        email.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        profile_layout.addWidget(name)
-        profile_layout.addWidget(email)
-        layout.addWidget(profile)
-
-        sign_out_button = QPushButton("Sign out")
-        sign_out_button.setObjectName("sidebarSecondary")
-        sign_out_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        sign_out_button.clicked.connect(self.logged_out.emit)
-        layout.addWidget(sign_out_button)
+        profile_button = QToolButton()
+        profile_button.setObjectName("profileButton")
+        profile_button.setText(f"{self.user.full_name}\n{self.user.email}")
+        icon_path = Path(__file__).resolve().parents[2] / "shared" / "icons" / "user.svg"
+        profile_button.setIcon(QIcon(str(icon_path)))
+        profile_button.setIconSize(QSize(20, 20))
+        profile_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        profile_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        profile_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        profile_button.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+        profile_button.setMinimumHeight(58)
+        profile_menu = QMenu(profile_button)
+        settings_action = profile_menu.addAction("Settings")
+        settings_action.triggered.connect(lambda: self._show_page("Settings"))
+        profile_menu.addSeparator()
+        sign_out_action = profile_menu.addAction("Sign out")
+        sign_out_action.triggered.connect(self.logged_out.emit)
+        profile_button.setMenu(profile_menu)
+        self.profile_button = profile_button
+        layout.addWidget(profile_button)
         return sidebar
 
     def _on_navigation_clicked(self) -> None:

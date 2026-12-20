@@ -102,6 +102,54 @@ class AuthenticationService:
             event.after = {"id": user.id, "email": user.email}
         return user
 
+    def change_local_password(
+        self,
+        email: str,
+        current_password: str,
+        new_password: str,
+    ) -> None:
+        """Change a local account password after verifying its current password."""
+        with self.audit_log.track(
+            resource="users",
+            action="update",
+            metadata={"operation": "password_change"},
+        ) as event:
+            normalized_email = _normalize_email(email)
+            if not current_password or len(current_password) > 1024:
+                raise AuthenticationError("Current password is incorrect.")
+            _validate_password(new_password)
+            event.metadata["email"] = normalized_email
+
+            records = self.data_controller.list("users", {"email": normalized_email})
+            record = records[0] if records else None
+            encoded_hash = record.get("password_hash") if record else self._dummy_hash
+            is_valid = isinstance(encoded_hash, str) and self._verify_password(
+                encoded_hash,
+                current_password,
+            )
+            if not record or not is_valid or not record.get("is_active", False):
+                raise AuthenticationError("Email or current password is incorrect.")
+
+            user = _to_authenticated_user(record)
+            event.record_id = str(user.id)
+            event.before = {
+                "id": user.id,
+                "email": user.email,
+                "password_changed": False,
+            }
+            updated = self.data_controller.update(
+                "users",
+                user.id,
+                {"password_hash": self.password_hasher.hash(new_password)},
+            )
+            if not updated:
+                raise AuthenticationError("The local password could not be updated.")
+            event.after = {
+                "id": user.id,
+                "email": user.email,
+                "password_changed": True,
+            }
+
     def _verify_password(self, encoded_hash: str, password: str) -> bool:
         try:
             return self.password_hasher.verify(encoded_hash, password)
@@ -117,8 +165,8 @@ def _normalize_email(email: str) -> str:
 
 
 def _validate_password(password: str) -> None:
-    if len(password) < 12:
-        raise AuthenticationError("Password must contain at least 12 characters.")
+    if not password:
+        raise AuthenticationError("Password is required.")
     if len(password) > 1024:
         raise AuthenticationError("Password must contain no more than 1024 characters.")
 

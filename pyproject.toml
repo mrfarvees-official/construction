@@ -37,6 +37,7 @@ construction = "src.main:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src"]
+artifacts = ["src/ui/shared/icons/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

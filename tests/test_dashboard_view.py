@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 from alembic import command
 from alembic.config import Config
-from PySide6.QtCore import QPoint, QRect, QSize
+from keyring.errors import KeyringError
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QFont, QPalette
 from PySide6.QtWidgets import QApplication, QPushButton
 from src.core.operating_mode import OperatingMode
@@ -18,7 +19,7 @@ from src.services.configuration_service import ConfigurationService
 from src.services.data_controller import DataController
 from src.ui.features.auth.auth_window import _centered_position
 from src.ui.features.dashboard.dashboard_view import SIDEBAR_WIDTH, DashboardView
-from src.ui.features.settings.settings_view import SettingsView
+from src.ui.features.settings.settings_view import SettingsView, _parse_odbc_connection_string
 from src.ui.shared.theme_manager import maximum_font_size_for_dimensions
 
 
@@ -33,6 +34,21 @@ def test_window_position_is_centered_in_display_geometry():
     position = _centered_position(QRect(200, 100, 1920, 1080), QSize(1280, 800))
 
     assert position == QPoint(520, 240)
+
+
+def test_access_odbc_connection_string_parser_handles_braced_values():
+    fields = _parse_odbc_connection_string(
+        "DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};"
+        "DBQ={C:\\data\\archive;construction.accdb};"
+        "UID=worker;PWD={secret;with}}brace};"
+    )
+
+    assert fields == {
+        "DRIVER": "Microsoft Access Driver (*.mdb, *.accdb)",
+        "DBQ": "C:\\data\\archive;construction.accdb",
+        "UID": "worker",
+        "PWD": "secret;with}brace",
+    }
 
 
 def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
@@ -84,7 +100,7 @@ def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
         dashboard.navigation_buttons["Projects"].click()
         assert dashboard.page_stack.currentWidget() is dashboard.pages["Projects"]
 
-        dashboard.navigation_buttons["Settings"].click()
+        dashboard.profile_button.menu().actions()[0].trigger()
         settings = dashboard.pages["Settings"]
         assert isinstance(settings, SettingsView)
         assert [settings.settings_tabs.tabText(i) for i in range(3)] == [
@@ -147,9 +163,11 @@ def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
         assert app.palette().color(QPalette.ColorRole.Window).name() == "#eef2f6"
         assert "#336699" in app.styleSheet()
         assert "min-height:" in app.styleSheet()
+        assert "QComboBox::drop-down" in app.styleSheet()
+        assert "QSpinBox::up-button, QSpinBox::down-button" in app.styleSheet()
         assert "QComboBox::down-arrow" in app.styleSheet()
         assert "QSpinBox::up-arrow" in app.styleSheet()
-        assert "QSpinBox::down-arrow" in app.styleSheet()
+        assert "chevron-down.svg" in app.styleSheet()
         assert len(data_controller.list("audit_logs")) == 1
 
         appearance_settings.theme.setCurrentIndex(appearance_settings.theme.findData("dark"))
@@ -157,6 +175,7 @@ def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
         assert configuration_service.get_setting("ui.theme") == "dark"
         assert app.palette().color(QPalette.ColorRole.Text).name() == "#f2f4f7"
         assert "#1d2939" in app.styleSheet()
+        assert "chevron-down-on-dark.svg" in app.styleSheet()
         assert len(data_controller.list("audit_logs")) == 2
 
         app.setFont(QFont(selected_font, 9))
@@ -168,22 +187,111 @@ def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
         assert app.palette().color(QPalette.ColorRole.Text).name() == "#f2f4f7"
 
         database_settings = settings.local_settings.database_tab
+        settings.settings_tabs.setCurrentWidget(settings.local_settings)
+        settings.local_settings.tabs.setCurrentWidget(database_settings)
+        qtbot.wait(10)
+        assert database_settings.form_layout.columnCount() == 2
+        assert database_settings.form_layout.horizontalSpacing() == 24
+        assert database_settings.form_layout.verticalSpacing() == 14
+        heading_item = database_settings.card_layout.itemAt(0)
+        description_item = database_settings.card_layout.itemAt(1)
+        assert heading_item is not None
+        assert description_item is not None
+        heading = heading_item.widget()
+        description = description_item.widget()
+        assert heading is not None
+        assert description is not None
+        assert (
+            description.geometry().top() - heading.geometry().bottom()
+            <= database_settings.card_layout.spacing() + 1
+        )
+        assert database_settings.scroll_area.widget() is database_settings.card
+        assert database_settings.scroll_area.widgetResizable()
+        assert (
+            database_settings.scroll_area.verticalScrollBarPolicy()
+            == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
         database_settings.backend.setCurrentIndex(database_settings.backend.findData("mysql"))
+        qtbot.wait(10)
+        assert abs(database_settings.host.width() - database_settings.port.width()) <= 1
+        assert abs(database_settings.username.width() - database_settings.password.width()) <= 1
+        assert database_settings.username.y() == database_settings.password.y()
+        assert database_settings.database_name_label.y() > max(
+            database_settings.host.geometry().bottom(),
+            database_settings.port.geometry().bottom(),
+        )
+        assert (
+            database_settings.database_name.y()
+            > database_settings.database_name_label.geometry().bottom()
+        )
+        assert (
+            database_settings.pool_fields.geometry().top()
+            >= database_settings.credentials_fields.geometry().bottom()
+        )
+        for backend_name in ("postgresql", "mysql", "mariadb"):
+            database_settings.backend.setCurrentIndex(
+                database_settings.backend.findData(backend_name)
+            )
+            qtbot.wait(1)
+            assert not database_settings.sqlserver_driver_row.isVisible()
+            assert not database_settings.sqlserver_driver_label.isVisible()
+        database_settings.backend.setCurrentIndex(database_settings.backend.findData("sqlserver"))
+        qtbot.wait(1)
+        assert database_settings.sqlserver_driver_row.isVisible()
+        database_settings.backend.setCurrentIndex(database_settings.backend.findData("mysql"))
+        qtbot.wait(1)
         database_save_button = next(
             button
             for button in database_settings.findChildren(QPushButton)
             if button.text() == "Save changes"
         )
         database_save_button.click()
-        assert "dialect" in database_settings.status.text()
+        assert "username" in database_settings.status.text()
         assert configuration_service.get_setting("database.backend") == "sqlite"
+
+        database_settings.host.setText("db.example.test")
+        database_settings.database_name.setText("construction")
+        database_settings.username.setText("construction_app")
+        database_settings.password.setText("db-secret")
+        with patch.object(
+            configuration_service.credential_service,
+            "store",
+            side_effect=KeyringError("credential manager unavailable"),
+        ):
+            database_save_button.click()
+        assert configuration_service.get_setting("database.backend") == "sqlite"
+        assert "could not be saved" in database_settings.status.text()
+        assert database_settings.password.text() == "db-secret"
+
+        with patch.object(configuration_service.credential_service, "store") as store_password:
+            database_save_button.click()
+        store_password.assert_called_once_with("business-database", "db-secret")
+        assert configuration_service.get_setting("database.backend") == "mysql"
+        assert configuration_service.get_setting("database.connection_mode") == "fields"
+        assert "db-secret" not in str(configuration_service.get_setting("database.url"))
+        with patch.object(
+            configuration_service.credential_service,
+            "retrieve",
+            return_value="db-secret",
+        ):
+            connection_spec = configuration_service.get_connection_spec()
+        database_url = connection_spec.options["url"]
+        assert database_url.drivername == "mysql"
+        assert database_url.host == "db.example.test"
+        assert database_url.database == "construction"
+        assert database_url.username == "construction_app"
+        assert database_url.password == "db-secret"
+        assert "db-secret" not in str(data_controller.list("audit_logs"))
 
         database_settings.backend.setCurrentIndex(database_settings.backend.findData("sqlite"))
         database_settings.pool_recycle.setValue(600)
         database_save_button.click()
         assert configuration_service.get_setting("database.pool_recycle_seconds") == 600
-        assert len(data_controller.list("audit_logs")) == 3
+        assert len(data_controller.list("audit_logs")) == 5
         assert business_url not in str(data_controller.list("audit_logs"))
+        database_settings.scroll_area.setMaximumHeight(180)
+        qtbot.wait(10)
+        assert database_settings.scroll_area.verticalScrollBar().maximum() > 0
     finally:
         data_controller.close()
         local_database.dispose()

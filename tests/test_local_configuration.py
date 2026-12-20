@@ -136,6 +136,83 @@ def test_connection_spec_uses_database_pool_settings(configuration_service):
     }
 
 
+@pytest.mark.parametrize(
+    ("backend", "drivername", "port"),
+    [
+        ("postgresql", "postgresql+psycopg", 5432),
+        ("mysql", "mysql", 3306),
+        ("mariadb", "mariadb", 3306),
+        ("sqlserver", "mssql+pyodbc", 1433),
+    ],
+)
+def test_build_database_url_supports_server_backends(backend, drivername, port):
+    url = ConfigurationService.build_database_url(
+        backend,
+        database_name="construction",
+        host="db.example.test",
+        port=port,
+        username="construction_app",
+    )
+
+    assert url.drivername == drivername
+    assert url.host == "db.example.test"
+    assert url.port == port
+    assert url.database == "construction"
+    if backend == "sqlserver":
+        assert url.query["driver"] == "ODBC Driver 18 for SQL Server"
+
+
+def test_structured_connection_spec_retrieves_password_from_keyring(
+    configuration_service,
+):
+    configuration_service.set_settings(
+        {
+            "database.backend": "postgresql",
+            "database.connection_mode": "fields",
+            "database.name": "construction",
+            "database.host": "db.example.test",
+            "database.port": 5432,
+            "database.username": "construction_app",
+            "database.password_reference": "business-database",
+            "database.password_configured": True,
+            "database.url": "postgresql+psycopg://construction_app@db.example.test/construction",
+        }
+    )
+
+    def retrieve_password(reference: str) -> str | None:
+        assert reference == "business-database"
+        return "db-secret"
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(
+            configuration_service.credential_service,
+            "retrieve",
+            retrieve_password,
+        )
+        spec = configuration_service.get_connection_spec()
+
+    url = spec.options["url"]
+    assert url.drivername == "postgresql+psycopg"
+    assert url.password == "db-secret"
+    assert "db-secret" not in str(configuration_service.get_setting("database.url"))
+    assert "db-secret" not in url.render_as_string(hide_password=True)
+
+
+def test_build_access_url_braces_odbc_values():
+    url = ConfigurationService.build_database_url(
+        "access",
+        database_name="C:\\data\\construction;archive.accdb",
+        access_file="C:\\data\\construction;archive.accdb",
+        access_driver="Microsoft Access Driver (*.mdb, *.accdb)",
+    )
+
+    assert url.drivername == "access+pyodbc"
+    assert url.query["odbc_connect"] == (
+        "DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};"
+        "DBQ={C:\\data\\construction;archive.accdb};"
+    )
+
+
 def test_host_settings(configuration_service):
     configuration_service.save_host_settings(
         bind_host="127.0.0.1",
