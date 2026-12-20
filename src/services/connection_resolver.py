@@ -1,45 +1,43 @@
-from enum import StrEnum
+"""Resolve the active SQL business connection for local authentication."""
 
-class BusinessBackend(StrEnum):
-    """Enum for different business backends."""
-    LOCAL_POSTGRES = "local_postgres"
-    HOSTED_API = "host_api"
-    CLOUD_API = "cloud_api"
-    
-    
+from typing import Protocol
+
+from src.core.exceptions import ConfigurationError
+from src.infrastructure.database.providers import (
+    SQL_DATABASE_BACKENDS,
+    ConnectionSpec,
+    ProviderRegistry,
+)
+from src.services.data_controller import DataController
+
+_API_BACKENDS = {"host_api", "cloud_api"}
+
+
+class ConnectionConfiguration(Protocol):
+    def get_connection_spec(self) -> ConnectionSpec: ...
+
+
 class ConnectionResolver:
-    """
-    ConnectionResolver class is responsible for resolving the connection type
-    based on the provided backend.
-    """
+    """Build a data controller for the configured SQL business database."""
 
-    def resolve_connection(self,backend: BusinessBackend):
-        """
-        Resolve the connection type based on the provided backend.
+    def __init__(
+        self,
+        configuration_service: ConnectionConfiguration,
+        registry: ProviderRegistry | None = None,
+    ) -> None:
+        self.configuration_service = configuration_service
+        self.registry = registry
 
-        Args:
-            backend (BusinessBackend): The backend type to resolve.
+    def resolve_spec(self) -> ConnectionSpec:
+        spec = self.configuration_service.get_connection_spec()
+        if spec.backend in _API_BACKENDS:
+            raise ConfigurationError(
+                "Sign-up and login require a SQL database; host/cloud authentication "
+                "is not available until an authentication API is implemented."
+            )
+        if spec.backend not in SQL_DATABASE_BACKENDS:
+            raise ConfigurationError(f"Unsupported SQL database backend: {spec.backend}")
+        return spec
 
-        Returns:
-            str: The resolved connection type.
-        """
-        if backend == BusinessBackend.LOCAL_POSTGRES:
-            return self.create_postgres_provider()
-        
-        elif backend == BusinessBackend.HOSTED_API:
-            return self.create_hosted_api_provider()
-        
-        elif backend == BusinessBackend.CLOUD_API:
-            return self.create_cloud_api_provider()
-        
-        else:
-            raise ValueError(f"Unsupported backend: {backend}")
-        
-    def create_postgres_provider(self):
-        pass
-    
-    def create_hosted_api_provider(self):
-        pass
-    
-    def create_cloud_api_provider(self):
-        pass
+    def resolve_connection(self) -> DataController:
+        return DataController.from_connection(self.resolve_spec(), self.registry)

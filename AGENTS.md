@@ -30,3 +30,40 @@
   provide a manual compatibility review rather than claiming full support.
 - Run Alembic autogenerate against the business configuration, not the local
   one, and confirm it produces only the intended revision before committing.
+
+## Feature audit logging
+
+- Every feature that performs a non-view action must use
+  `src/services/audit_log_service.py` at the feature entry point. Log create,
+  update, delete, restore, print, import, and export actions. Read-only views
+  are excluded.
+- Wrap the operation in `AuditLogService.track(...)` before executing it. For
+  record mutations, supply the record's before snapshot and set `operation.after`
+  and `operation.record_id` after success. Emit one audit log per affected
+  record for imports and other bulk actions.
+- Use this pattern for a record update:
+
+  ```python
+  with audit.track(resource="users", action="update", record_id=user_id, before=before) as event:
+      updated = user_service.update(user_id, changes)
+      event.after = updated
+  ```
+
+- Let exceptions escape the audit scope so it stores a failure outcome and the
+  feature keeps its normal error behavior. Do not catch an action exception and
+  report success. Treat an audit persistence failure on a successful operation
+  as an error; it means the required audit record was not saved.
+- Do not include credentials, secrets, access tokens, or raw exception messages
+  in audit metadata. The service redacts common secret fields in snapshots;
+  callers must avoid placing secrets in fields it cannot identify.
+- Feature/resource and action names must use stable keys. Create any future
+  action category through a reviewed migration and add it to the service's
+  supported action registry. Reuse the business `Resource` and `Action` models
+  for feature/resource and action catalogs. Audit tables belong to the business
+  migration environment and use portable text snapshots rather than vendor JSON
+  types.
+
+## Git commits
+
+- Do not add co-author attribution or `Co-authored-by` trailers to commit
+  messages.

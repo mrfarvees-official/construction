@@ -1,19 +1,19 @@
 # Construction
 
-Construction is a Python desktop application built with PySide6. The current
-temporary window checks the local configuration SQLite database and displays
-startup errors in a copyable text panel. Startup applies local Alembic
-migrations and backfills the starter settings in `src/core/local_settings.py`.
+Construction is a Python desktop application built with PySide6. It provides
+account sign-up and sign-in against the configured SQL business database, then
+opens a simple dashboard. Startup applies local and business Alembic migrations
+and backfills the starter settings in `src/core/local_settings.py`.
 
 ## Requirements
 
 - Python 3.13 or newer
 - Git
 
-Database drivers for MySQL, MariaDB, PostgreSQL, Access, and SQL Server are
-backend-specific and may need to be installed separately. The provider layer
-is present, but those business database connections are not yet configured by
-the desktop application.
+SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, and Access are recognized SQL
+backend identifiers. Non-SQLite databases require their SQLAlchemy dialect and
+DBAPI driver; Access also needs a compatible ODBC driver and SQLAlchemy dialect.
+Host/cloud REST profiles do not support account authentication yet.
 
 ## Set up the development environment
 
@@ -51,9 +51,8 @@ After the editable install, the console command is also available:
 construction
 ```
 
-The temporary screen reports the local SQLite database path and connection
-status. If startup fails, the complete traceback is shown in a copyable panel
-and printed to the terminal.
+If startup fails, the complete traceback is shown in a copyable panel and
+printed to the terminal.
 
 ## Local settings and database
 
@@ -64,9 +63,11 @@ or supplied description differs. Entries not listed there are left alone.
 
 The application configuration database is stored in the platform user config
 directory as `app.db`. `database.backend` and `database.url` are starter
-settings for the future business-data connection; they do not currently
-redirect the configuration database. Keep database passwords in the operating
-system keyring through `CredentialService`, not in `local_settings.py`.
+settings for the business-data connection; they do not redirect the
+configuration database. User accounts are stored in the business database.
+Passwords are hashed with Argon2 and are never stored as plaintext. Keep
+database passwords in the operating system keyring through `CredentialService`,
+not in `local_settings.py`.
 
 ## Database migrations
 
@@ -91,6 +92,22 @@ alembic -c alembic-local.ini revision --autogenerate -m "describe the schema cha
 Review generated migrations before applying them. The direct Alembic command
 uses the placeholder URL unless you explicitly override it; startup is the
 supported path for migrating the application's actual local database.
+
+### Business database migrations
+
+The application applies business migrations at startup against the configured
+SQL database. To apply them manually, set the target URL explicitly:
+
+```powershell
+$env:CONSTRUCTION_DATABASE_URL = "sqlite:///C:/data/construction-business.db"
+python -m alembic -c alembic-business.ini upgrade head
+```
+
+The user and audit schemas use portable SQLAlchemy types. SQLite migrations are
+exercised in tests. PostgreSQL, MySQL, MariaDB, and SQL Server migration DDL
+should be verified against the deployed server and driver before production
+use. Access remains unverified unless its installed SQLAlchemy dialect and
+ODBC driver are confirmed to support the required Alembic operations.
 
 ## Tests and quality checks
 
@@ -117,7 +134,9 @@ ruff format --check .
 
 - `src/core/` — startup, paths, operating modes, and starter settings
 - `src/infrastructure/database/` — local database and provider adapters
+- `src/ui/` — sign-up, sign-in, and dashboard screens
 - `src/repositories/` — persistence operations
 - `src/services/` — configuration and application services
 - `migrations/local/` — Alembic migrations for the local configuration DB
+- `migrations/business/` — Alembic migrations for business data
 - `tests/` — automated tests

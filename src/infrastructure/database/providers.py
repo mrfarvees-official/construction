@@ -12,6 +12,8 @@ from sqlalchemy import MetaData, Table, create_engine, delete, insert, select, t
 from sqlalchemy.engine import CursorResult, Engine
 from sqlalchemy.orm import sessionmaker
 
+SQL_DATABASE_BACKENDS = ("sqlite", "mysql", "postgresql", "mariadb", "access", "sqlserver")
+
 
 @dataclass(frozen=True, slots=True)
 class ConnectionSpec:
@@ -181,7 +183,7 @@ class ProviderRegistry:
 
 def default_provider_registry() -> ProviderRegistry:
     registry = ProviderRegistry()
-    for backend in ("sqlite", "mysql", "postgresql", "mariadb", "access", "sqlserver"):
+    for backend in SQL_DATABASE_BACKENDS:
         registry.register(backend, SqlAlchemyProvider)
     registry.register("host_api", RestApiProvider)
     registry.register("cloud_api", RestApiProvider)

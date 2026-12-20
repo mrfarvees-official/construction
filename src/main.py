@@ -1,6 +1,5 @@
 import traceback
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QLabel,
@@ -11,43 +10,41 @@ from PySide6.QtWidgets import (
 )
 
 from src.core.bootstrap import ApplicationBootstrap
+from src.services.auth_service import AuthenticationService
+from src.ui.auth_window import AuthWindow
+
+
+def _startup_error_window(error: Exception, details: str) -> QMainWindow:
+    window = QMainWindow()
+    window.setWindowTitle("Construction")
+    window.resize(640, 420)
+
+    screen = QWidget()
+    layout = QVBoxLayout(screen)
+    status = QLabel(f"Startup failed: {error}")
+    status.setStyleSheet("color: #b42318; font-size: 16px;")
+    status.setWordWrap(True)
+    layout.addWidget(status)
+    error_details = QPlainTextEdit()
+    error_details.setReadOnly(True)
+    error_details.setPlainText(details)
+    layout.addWidget(error_details)
+    window.setCentralWidget(screen)
+    return window
 
 
 def main() -> int:
     app = QApplication([])
     bootstrap = ApplicationBootstrap()
-    window = QMainWindow()
-    window.setWindowTitle("Construction")
-    window.resize(520, 260)
-
-    screen = QWidget()
-    layout = QVBoxLayout(screen)
-    title = QLabel("SQLite connection")
-    title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    layout.addWidget(title)
-
     try:
         bootstrap.initialize()
-        status = QLabel(f"Connected\n{bootstrap.paths.local_database}")
-        status.setStyleSheet("color: #16803c; font-size: 16px;")
+        data_controller = bootstrap.initialize_business_database()
+        window = AuthWindow(AuthenticationService(data_controller))
     except Exception as exc:
         details = traceback.format_exc()
-        print("SQLite startup failed:", flush=True)
+        print("Construction startup failed:", flush=True)
         print(details, flush=True)
-
-        status = QLabel(f"Connection failed: {exc}")
-        status.setStyleSheet("color: #b42318; font-size: 16px;")
-        status.setWordWrap(True)
-        error_details = QPlainTextEdit()
-        error_details.setReadOnly(True)
-        error_details.setPlainText(details)
-        layout.addWidget(status)
-        layout.addWidget(error_details)
-    else:
-        status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        status.setWordWrap(True)
-        layout.addWidget(status)
-    window.setCentralWidget(screen)
+        window = _startup_error_window(exc, details)
 
     app.aboutToQuit.connect(bootstrap.shutdown)
     window.show()

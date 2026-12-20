@@ -1,0 +1,76 @@
+import os
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from src.infrastructure.database.providers import ConnectionSpec
+from src.services.auth_service import AuthenticationError, AuthenticationService
+from src.services.data_controller import DataController
+
+PASSWORD = "correct horse battery staple"
+
+
+@pytest.fixture
+def authentication_service(tmp_path):
+    url = f"sqlite:///{tmp_path / 'business.db'}"
+    project_root = Path(__file__).resolve().parents[1]
+    migration_config = Config(str(project_root / "alembic-business.ini"))
+    with patch.dict(os.environ, {"CONSTRUCTION_DATABASE_URL": url}):
+        command.upgrade(migration_config, "head")
+
+    controller = DataController.from_connection(ConnectionSpec("sqlite", {"url": url}))
+    yield AuthenticationService(controller), controller
+    controller.close()
+
+
+def test_registration_normalizes_email_hashes_password_and_login(authentication_service):
+    service, controller = authentication_service
+
+    registered = service.register("  Riley@Example.com ", "Riley Example", PASSWORD)
+
+    assert registered.email == "riley@example.com"
+    account = controller.list("users", {"email": "riley@example.com"})[0]
+    assert account["password_hash"] != PASSWORD
+    assert service.login("RILEY@example.com", PASSWORD) == registered
+
+    assert controller.list("actions", {"action_key": "login"})
+    logs = controller.list("audit_logs")
+    assert [entry["outcome"] for entry in logs].count("success") == 2
+    assert all(PASSWORD not in str(entry) for entry in logs)
+
+
+def test_duplicate_registration_and_invalid_login_are_rejected(authentication_service):
+    service, controller = authentication_service
+    service.register("riley@example.com", "Riley Example", PASSWORD)
+
+    with pytest.raises(AuthenticationError, match="already exists"):
+        service.register("RILEY@example.com", "Another Name", PASSWORD)
+
+    with pytest.raises(AuthenticationError, match="incorrect"):
+        service.login("riley@example.com", "incorrect password")
+
+    assert controller.list("users", {"email": "riley@example.com"})[0]["full_name"] == (
+        "Riley Example"
+    )
+    assert [entry["outcome"] for entry in controller.list("audit_logs")].count("failure") == 2
+
+
+def test_successful_login_opens_dashboard(qtbot):
+    from src.services.auth_service import AuthenticatedUser
+    from src.ui.auth_window import AuthWindow
+
+    class SuccessfulAuthenticationService:
+        def login(self, email: str, password: str) -> AuthenticatedUser:
+            return AuthenticatedUser(1, email, "Riley Example")
+
+    window = AuthWindow(SuccessfulAuthenticationService())
+    qtbot.addWidget(window)
+    window.login_email.setText("riley@example.com")
+    window.login_password.setText(PASSWORD)
+
+    window._login()
+
+    assert window.pages.currentWidget() is window.dashboard_page
+    assert window.dashboard_welcome.text() == "Welcome, Riley Example"
