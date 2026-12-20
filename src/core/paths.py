@@ -1,33 +1,41 @@
-import os
 
+from dataclasses import dataclass
 from pathlib import Path
 
-APP_NAME = "Construction ERP"
+from platformdirs import PlatformDirs
 
-def get_app_data_dir() -> Path:
-    """Get the application data directory based on the operating system."""
-    if os.name == "nt":  # Windows
-        base = Path(os.getenv("APPDATA", Path.home()))
-        
-    elif os.name == "posix":  # macOS and Linux
-        base = Path(
-            os.getenv(
-                "XDG_DATA_HOME",
-                Path.home() / ".local" / "share",
-            )
+
+@dataclass(frozen=True, slots=True)
+class AppPaths:
+    data_dir: Path
+    config_dir: Path
+    cache_dir: Path
+    log_dir: Path
+
+    @property
+    def local_database(self) -> Path:
+        return self.config_dir / "app.db"
+
+    @classmethod
+    def create(cls, app_name: str = "Construction") -> "AppPaths":
+        directories = PlatformDirs(
+            appname=app_name,
+            appauthor=False,
         )
-        
-    else:
-        base = Path.home()
 
-    return base / APP_NAME
+        paths = cls(
+            data_dir=Path(directories.user_data_dir),
+            config_dir=Path(directories.user_config_dir),
+            cache_dir=Path(directories.user_cache_dir),
+            log_dir=Path(directories.user_log_dir),
+        )
 
-APP_DATA_DIR = get_app_data_dir()
+        for directory in (
+            paths.data_dir,
+            paths.config_dir,
+            paths.cache_dir,
+            paths.log_dir,
+        ):
+            directory.mkdir(parents=True, exist_ok=True)
 
-CONFIG_DIR = APP_DATA_DIR / "config"
-
-DATABASE_PATH = CONFIG_DIR / "database" / "construction_config.db"
-
-LOG_DIR = APP_DATA_DIR / "logs"
-
-BACKUP_DIR = APP_DATA_DIR / "backups"
+        return paths
