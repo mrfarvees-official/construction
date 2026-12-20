@@ -76,12 +76,17 @@
 - The signed-in shell uses a fixed 240-260 px sidebar and a central panel that
   switches views when navigation items are selected. Keep Settings pinned to
   the bottom of the sidebar.
-- Settings' Local/Cloud selector changes only the visible settings scope; it
-  must not change the app's configured operating mode. Show one scope at a
-  time. Keep Cloud settings as an explicit empty state until implemented.
+- Settings has top-level Local, Cloud, and Appearance tabs. Switching Local
+  and Cloud changes only the visible settings scope; it must not change the
+  app's configured operating mode. Keep Cloud settings as an explicit empty
+  state until implemented.
 - Group Local settings into horizontally tabbed sections. Prefer clean,
   space-efficient white panels, clear labels, and consistent spacing.
 - Keep application-wide theme and palette behavior in the shared UI layer.
   Settings' Appearance tab must apply saved theme and color values across all
   existing and newly opened panels; avoid hard-coded foreground/background
   colors in feature views.
+- Arrange Appearance controls in paired left/right setting columns, and keep
+  dropdown and numeric stepper indicators visible in every theme.
+- Scale input padding with the selected font, and derive font-size limits from
+  the current window and available display dimensions.

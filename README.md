@@ -71,12 +71,14 @@ Passwords are hashed with Argon2 and are never stored as plaintext. Keep
 database passwords in the operating system keyring through `CredentialService`,
 not in `local_settings.py`.
 
-The Settings view separates Local and Cloud settings scopes without changing
-the app's configured operating mode. Local settings are grouped under General,
-Appearance, Database, Host, and Client tabs. Appearance provides system, light, and dark themes, editable color values,
-font family and size, and applies saved preferences across the application.
-Cloud settings currently show an empty state until cloud configuration is
-implemented.
+The Settings view has Local, Cloud, and Appearance tabs. Switching Local and
+Cloud changes only the visible settings scope, not the app's configured
+operating mode. Local settings are grouped under General, Database, Host, and
+Client tabs. Appearance provides system, light, and dark themes, editable color
+values, font family and size, and applies saved preferences across the
+application. Font-size limits adapt to the available screen and window size,
+and input spacing grows with the selected font. Cloud settings currently show
+an empty state until cloud configuration is implemented.
 
 ## Database migrations
 

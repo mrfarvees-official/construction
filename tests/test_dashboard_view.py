@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from alembic import command
 from alembic.config import Config
+from PySide6.QtCore import QPoint, QRect, QSize
 from PySide6.QtGui import QFont, QPalette
 from PySide6.QtWidgets import QApplication, QPushButton
 from src.core.operating_mode import OperatingMode
@@ -15,8 +16,23 @@ from src.services.audit_log_service import AuditLogService
 from src.services.auth_service import AuthenticatedUser
 from src.services.configuration_service import ConfigurationService
 from src.services.data_controller import DataController
+from src.ui.features.auth.auth_window import _centered_position
 from src.ui.features.dashboard.dashboard_view import SIDEBAR_WIDTH, DashboardView
 from src.ui.features.settings.settings_view import SettingsView
+from src.ui.shared.theme_manager import maximum_font_size_for_dimensions
+
+
+def test_font_size_limit_increases_for_larger_displays():
+    laptop_max = maximum_font_size_for_dimensions(1366, 768)
+    desktop_max = maximum_font_size_for_dimensions(1920, 1080)
+
+    assert laptop_max < desktop_max <= 32
+
+
+def test_window_position_is_centered_in_display_geometry():
+    position = _centered_position(QRect(200, 100, 1920, 1080), QSize(1280, 800))
+
+    assert position == QPoint(520, 240)
 
 
 def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
@@ -52,6 +68,8 @@ def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
         AuditLogService(data_controller),
     )
     qtbot.addWidget(dashboard)
+    dashboard.show()
+    qtbot.wait(10)
 
     try:
         root_layout = dashboard.layout()
@@ -69,25 +87,48 @@ def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
         dashboard.navigation_buttons["Settings"].click()
         settings = dashboard.pages["Settings"]
         assert isinstance(settings, SettingsView)
-        assert [settings.scope_tabs.tabText(i) for i in range(2)] == ["Local", "Cloud"]
+        assert [settings.settings_tabs.tabText(i) for i in range(3)] == [
+            "Local",
+            "Cloud",
+            "Appearance",
+        ]
         assert [
             settings.local_settings.tabs.tabText(i)
             for i in range(settings.local_settings.tabs.count())
-        ] == ["General", "Appearance", "Database", "Host", "Client"]
+        ] == ["General", "Database", "Host", "Client"]
 
-        settings.scope_tabs.setCurrentIndex(1)
-        assert settings.scope_tabs.currentWidget() is settings.cloud_settings
+        settings.settings_tabs.setCurrentIndex(1)
+        assert settings.settings_tabs.currentWidget() is settings.cloud_settings
         assert (
             configuration_service.get_application_configuration().mode == OperatingMode.STANDALONE
         )
-        settings.scope_tabs.setCurrentIndex(0)
-        assert settings.scope_tabs.currentWidget() is settings.local_settings
+        settings.settings_tabs.setCurrentIndex(0)
+        assert settings.settings_tabs.currentWidget() is settings.local_settings
 
-        appearance_settings = settings.local_settings.appearance_tab
+        settings.settings_tabs.setCurrentWidget(settings.appearance_settings)
+        appearance_settings = settings.appearance_settings
+        assert appearance_settings.form_layout.columnCount() == 4
+        assert (
+            appearance_settings.form_layout.itemAtPosition(0, 1).widget()
+            is appearance_settings.theme
+        )
+        assert (
+            appearance_settings.form_layout.itemAtPosition(0, 3).widget()
+            is appearance_settings.font_family
+        )
+        accent_picker = next(
+            button
+            for button in appearance_settings.findChildren(QPushButton)
+            if button.text() == "Choose..."
+        )
+        with patch.object(appearance_settings, "_choose_color") as choose_color:
+            accent_picker.click()
+            choose_color.assert_called_once_with(appearance_settings.color_fields["accent"])
         appearance_settings.theme.setCurrentIndex(appearance_settings.theme.findData("light"))
         appearance_settings.color_fields["accent"].setText("#336699")
         appearance_settings.color_fields["background"].setText("#EEF2F6")
-        appearance_settings.font_size.setValue(12)
+        selected_size = appearance_settings.font_size.maximum()
+        appearance_settings.font_size.setValue(selected_size)
         selected_font = appearance_settings.font_family.currentFont().family()
         save_button = next(
             button
@@ -98,13 +139,17 @@ def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
         assert configuration_service.get_setting("ui.theme") == "light"
         assert configuration_service.get_setting("ui.colors.accent") == "#336699"
         assert configuration_service.get_setting("ui.font.family") == selected_font
-        assert configuration_service.get_setting("ui.font.size") == 12
+        assert configuration_service.get_setting("ui.font.size") == selected_size
         app = QApplication.instance()
         assert app is not None
         assert app.font().family() == selected_font
-        assert app.font().pointSize() == 12
+        assert app.font().pointSize() == selected_size
         assert app.palette().color(QPalette.ColorRole.Window).name() == "#eef2f6"
         assert "#336699" in app.styleSheet()
+        assert "min-height:" in app.styleSheet()
+        assert "QComboBox::down-arrow" in app.styleSheet()
+        assert "QSpinBox::up-arrow" in app.styleSheet()
+        assert "QSpinBox::down-arrow" in app.styleSheet()
         assert len(data_controller.list("audit_logs")) == 1
 
         appearance_settings.theme.setCurrentIndex(appearance_settings.theme.findData("dark"))
@@ -116,7 +161,10 @@ def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
 
         app.setFont(QFont(selected_font, 9))
         dashboard.theme_manager.apply_saved()
-        assert app.font().pointSize() == 12
+        assert app.font().pointSize() == min(
+            selected_size,
+            dashboard.theme_manager.font_size_limits()[1],
+        )
         assert app.palette().color(QPalette.ColorRole.Text).name() == "#f2f4f7"
 
         database_settings = settings.local_settings.database_tab

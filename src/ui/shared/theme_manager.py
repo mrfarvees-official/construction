@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from PySide6.QtGui import QColor, QFont, QPalette
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from src.core.local_settings import LOCAL_SETTINGS
 from src.services.configuration_service import ConfigurationService
@@ -30,6 +30,8 @@ _COLOR_KEYS = {
     "muted_text": "ui.colors.muted_text",
     "border": "ui.colors.border",
 }
+MIN_FONT_SIZE = 8
+MAX_FONT_SIZE = 32
 
 
 class ThemeManager:
@@ -42,6 +44,14 @@ class ThemeManager:
         self.app = app
         self.configuration_service = configuration_service
         self._system_palette = app.palette()
+        self._active_colors: dict[str, str] | None = None
+        self._preferred_font_family = app.font().family()
+        self._preferred_font_size = app.font().pointSize()
+        self._applied_font_size = app.font().pointSize()
+        self._active_colors: dict[str, str] | None = None
+        self._preferred_font_family = app.font().family()
+        self._preferred_font_size = app.font().pointSize()
+        self._applied_font_size = app.font().pointSize()
 
     def default_colors(self, theme: str) -> dict[str, str]:
         if theme == "system":
@@ -55,7 +65,7 @@ class ThemeManager:
             }
         return dict(_DARK_COLORS if theme == "dark" else _LIGHT_COLORS)
 
-    def apply_saved(self) -> None:
+    def apply_saved(self, window: QWidget | None = None) -> None:
         theme = self.configuration_service.get_setting("ui.theme")
         theme_name = (
             theme if isinstance(theme, str) and theme in {"system", "light", "dark"} else "system"
@@ -63,7 +73,23 @@ class ThemeManager:
         colors = self.saved_colors(theme_name)
         font_family = self.configuration_service.get_setting("ui.font.family")
         font_size = self.configuration_service.get_setting("ui.font.size")
-        self.apply(theme_name, colors, font_family, font_size)
+        self.apply(theme_name, colors, font_family, font_size, window)
+
+    def font_size_limits(self, window: QWidget | None = None) -> tuple[int, int]:
+        screen = window.screen() if window is not None else self.app.primaryScreen()
+        available = screen.availableGeometry() if screen is not None else None
+        if available is None:
+            return MIN_FONT_SIZE, 16
+
+        width = available.width()
+        height = available.height()
+        if window is not None and window.width() > 0 and window.height() > 0:
+            width = min(width, window.width())
+            height = min(height, window.height())
+        return MIN_FONT_SIZE, maximum_font_size_for_dimensions(width, height)
+
+    def apply_for_window(self, window: QWidget) -> int:
+        return self._apply_font_size(self._preferred_font_size, window)
 
     def saved_colors(self, theme: str) -> dict[str, object | None]:
         light_defaults = self.default_colors("light")
@@ -87,6 +113,7 @@ class ThemeManager:
         colors: Mapping[str, object] | None = None,
         font_family: object = None,
         font_size: object = None,
+        window: QWidget | None = None,
     ) -> None:
         if theme not in {"system", "light", "dark"}:
             raise ValueError(f"Unsupported UI theme: {theme}")
@@ -122,18 +149,45 @@ class ThemeManager:
         configured_family = font_family or self.configuration_service.get_setting("ui.font.family")
         family = configured_family if isinstance(configured_family, str) else "Segoe UI"
         configured_size = font_size or self.configuration_service.get_setting("ui.font.size")
-        size = (
+        requested_size = (
             configured_size
             if isinstance(configured_size, int)
             and not isinstance(configured_size, bool)
-            and 8 <= configured_size <= 24
+            and configured_size >= MIN_FONT_SIZE
             else 10
         )
-        self.app.setFont(QFont(family, size))
-        self.app.setStyleSheet(_application_style(resolved))
+        self._preferred_font_family = family
+        self._preferred_font_size = requested_size
+        self._active_colors = resolved
+        self._apply_font_size(requested_size, window, force=True)
+
+    def _apply_font_size(
+        self,
+        requested_size: int,
+        window: QWidget | None,
+        *,
+        force: bool = False,
+    ) -> int:
+        minimum_size, maximum_size = self.font_size_limits(window)
+        size = min(maximum_size, max(minimum_size, requested_size))
+        if force or size != self._applied_font_size:
+            self.app.setFont(QFont(self._preferred_font_family, size))
+            if self._active_colors is not None:
+                self.app.setStyleSheet(_application_style(self._active_colors, size))
+            self._applied_font_size = size
+        return size
 
 
-def _application_style(colors: Mapping[str, str]) -> str:
+def maximum_font_size_for_dimensions(width: int, height: int) -> int:
+    return max(MIN_FONT_SIZE + 2, min(MAX_FONT_SIZE, width // 80, height // 40))
+
+
+def _application_style(colors: Mapping[str, str], font_size: int) -> str:
+    vertical_padding = max(8, round(font_size * 0.65))
+    horizontal_padding = max(10, round(font_size * 0.9))
+    minimum_height = round(font_size * 2.2)
+    arrow_padding = horizontal_padding + 28
+    arrow_width = max(22, horizontal_padding + 8)
     return f"""
     QWidget {{ color: {colors["text"]}; }}
     QMainWindow, QStackedWidget, QWidget#contentPanel, QWidget#authPage {{
@@ -158,7 +212,8 @@ def _application_style(colors: Mapping[str, str]) -> str:
         background: {colors["surface"]};
         border: 1px solid {colors["border"]};
         border-radius: 6px;
-        padding: 9px 14px;
+        padding: {vertical_padding}px {horizontal_padding}px;
+        min-height: {minimum_height}px;
     }}
     QPushButton:hover {{ border-color: {colors["accent"]}; }}
     QPushButton[primary="true"] {{
@@ -179,24 +234,71 @@ def _application_style(colors: Mapping[str, str]) -> str:
         border: 0;
         background: transparent;
         text-align: left;
-        padding: 11px 12px;
+        padding: {vertical_padding}px {horizontal_padding}px;
     }}
     QPushButton#sidebarNav:hover {{ background: {colors["background"]}; }}
-    QLineEdit, QComboBox, QSpinBox {{
+    QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QAbstractSpinBox {{
         color: {colors["text"]};
         background: {colors["surface"]};
         border: 1px solid {colors["border"]};
         border-radius: 5px;
-        padding: 7px 9px;
+        padding: {vertical_padding}px {horizontal_padding}px;
+        min-height: {minimum_height}px;
         selection-background-color: {colors["accent"]};
     }}
-    QCheckBox {{ color: {colors["text"]}; spacing: 8px; }}
+    QComboBox {{ padding-right: {arrow_padding}px; }}
+    QComboBox::drop-down {{
+        subcontrol-origin: padding;
+        subcontrol-position: top right;
+        width: {arrow_width}px;
+        border-left: 1px solid {colors["border"]};
+    }}
+    QComboBox::down-arrow {{
+        image: none;
+        width: 0;
+        height: 0;
+        border-left: 4px solid transparent;
+        border-right: 4px solid transparent;
+        border-top: 5px solid {colors["muted_text"]};
+    }}
+    QSpinBox {{ padding-right: {arrow_padding}px; }}
+    QSpinBox::up-button, QSpinBox::down-button {{
+        subcontrol-origin: border;
+        width: {arrow_width}px;
+        border-left: 1px solid {colors["border"]};
+    }}
+    QSpinBox::up-button {{
+        subcontrol-position: top right;
+        border-bottom: 1px solid {colors["border"]};
+    }}
+    QSpinBox::down-button {{ subcontrol-position: bottom right; }}
+    QSpinBox::up-arrow {{
+        image: none;
+        width: 0;
+        height: 0;
+        border-left: 4px solid transparent;
+        border-right: 4px solid transparent;
+        border-bottom: 5px solid {colors["muted_text"]};
+    }}
+    QSpinBox::down-arrow {{
+        image: none;
+        width: 0;
+        height: 0;
+        border-left: 4px solid transparent;
+        border-right: 4px solid transparent;
+        border-top: 5px solid {colors["muted_text"]};
+    }}
+    QCheckBox {{ color: {colors["text"]}; spacing: {horizontal_padding // 2}px; }}
+    QCheckBox::indicator {{
+        width: {max(16, round(font_size * 1.25))}px;
+        height: {max(16, round(font_size * 1.25))}px;
+    }}
     QTabBar::tab {{
         background: transparent;
         color: {colors["muted_text"]};
         border: 0;
         border-bottom: 2px solid transparent;
-        padding: 11px 16px;
+        padding: {vertical_padding}px {horizontal_padding}px;
         margin-right: 8px;
         font-size: 12px;
         font-weight: 600;

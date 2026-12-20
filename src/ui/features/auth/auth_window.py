@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QMoveEvent, QResizeEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QFormLayout,
     QLabel,
     QLineEdit,
@@ -42,10 +44,10 @@ class AuthWindow(QMainWindow):
         self.authentication_service = authentication_service
         self.configuration_service = configuration_service
         self.theme_manager = ThemeManager(configuration_service)
-        self.theme_manager.apply_saved()
         self.dashboard: DashboardView | None = None
         self.setWindowTitle("Construction")
         self.resize(480, 440)
+        self.theme_manager.apply_saved(self)
 
         self.pages = QStackedWidget()
         self.setCentralWidget(self.pages)
@@ -183,6 +185,7 @@ class AuthWindow(QMainWindow):
     def _show_dashboard(self, user: AuthenticatedUser) -> None:
         self.setMinimumSize(980, 650)
         self.resize(1280, 800)
+        self.theme_manager.apply_saved(self)
         self.dashboard = DashboardView(
             user,
             self.configuration_service,
@@ -192,6 +195,7 @@ class AuthWindow(QMainWindow):
         self.dashboard.logged_out.connect(self._show_authentication)
         self.pages.addWidget(self.dashboard)
         self.pages.setCurrentWidget(self.dashboard)
+        self._center_on_current_screen()
 
     def _show_authentication(self) -> None:
         if self.dashboard is not None:
@@ -202,4 +206,30 @@ class AuthWindow(QMainWindow):
         self.login_message.clear()
         self.setMinimumSize(0, 0)
         self.resize(480, 440)
+        self.theme_manager.apply_saved(self)
         self.pages.setCurrentWidget(self.auth_pages)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.theme_manager.apply_for_window(self)
+
+    def moveEvent(self, event: QMoveEvent) -> None:
+        super().moveEvent(event)
+        self.theme_manager.apply_for_window(self)
+
+    def _center_on_current_screen(self) -> None:
+        if self.isMaximized() or self.isFullScreen():
+            return
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        geometry = screen.availableGeometry()
+        frame = self.frameGeometry()
+        self.move(_centered_position(geometry, frame.size()))
+
+
+def _centered_position(display_geometry: QRect, window_size: QSize) -> QPoint:
+    return QPoint(
+        display_geometry.x() + (display_geometry.width() - window_size.width()) // 2,
+        display_geometry.y() + (display_geometry.height() - window_size.height()) // 2,
+    )

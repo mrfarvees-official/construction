@@ -6,8 +6,8 @@ import logging
 import re
 from collections.abc import Callable, Mapping
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QFontComboBox,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -46,7 +47,7 @@ _DATABASE_BACKENDS = (
 
 
 class SettingsView(QWidget):
-    """Local/cloud settings tabs; selecting a tab does not change app mode."""
+    """Top-level Local, Cloud, and Appearance settings tabs."""
 
     def __init__(
         self,
@@ -69,21 +70,26 @@ class SettingsView(QWidget):
         layout.addWidget(title)
         layout.addWidget(subtitle)
 
-        self.scope_tabs = QTabWidget()
-        self.scope_tabs.setDocumentMode(True)
+        self.settings_tabs = QTabWidget()
+        self.settings_tabs.setDocumentMode(True)
         self.local_settings = LocalSettingsView(
+            configuration_service,
+            audit_log,
+        )
+        self.cloud_settings = _CloudSettingsView()
+        self.appearance_settings = _AppearanceSettings(
             configuration_service,
             audit_log,
             self.theme_manager,
         )
-        self.cloud_settings = _CloudSettingsView()
-        self.scope_tabs.addTab(self.local_settings, "Local")
-        self.scope_tabs.addTab(self.cloud_settings, "Cloud")
-        layout.addWidget(self.scope_tabs, 1)
+        self.settings_tabs.addTab(self.local_settings, "Local")
+        self.settings_tabs.addTab(self.cloud_settings, "Cloud")
+        self.settings_tabs.addTab(self.appearance_settings, "Appearance")
+        layout.addWidget(self.settings_tabs, 1)
 
         mode = configuration_service.get_application_configuration().mode
         if mode in {OperatingMode.CLIENT, OperatingMode.CLOUD}:
-            self.scope_tabs.setCurrentWidget(self.cloud_settings)
+            self.settings_tabs.setCurrentWidget(self.cloud_settings)
 
 
 class LocalSettingsView(QWidget):
@@ -93,7 +99,6 @@ class LocalSettingsView(QWidget):
         self,
         configuration_service: ConfigurationService,
         audit_log: AuditLogService,
-        theme_manager: ThemeManager,
     ) -> None:
         super().__init__()
         layout = QVBoxLayout(self)
@@ -102,16 +107,10 @@ class LocalSettingsView(QWidget):
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.general_tab = _GeneralSettings(configuration_service, audit_log)
-        self.appearance_tab = _AppearanceSettings(
-            configuration_service,
-            audit_log,
-            theme_manager,
-        )
         self.database_tab = _DatabaseSettings(configuration_service, audit_log)
         self.host_tab = _HostSettings(configuration_service, audit_log)
         self.client_tab = _ClientSettings(configuration_service, audit_log)
         self.tabs.addTab(self.general_tab, "General")
-        self.tabs.addTab(self.appearance_tab, "Appearance")
         self.tabs.addTab(self.database_tab, "Database")
         self.tabs.addTab(self.host_tab, "Host")
         self.tabs.addTab(self.client_tab, "Client")
@@ -288,54 +287,112 @@ class _AppearanceSettings(_SettingsForm):
         self.theme_manager = theme_manager
         self.add_heading(
             "Appearance",
-            "Choose a theme and adjust the colors used across the application.",
+            "Choose a theme, colors, and fonts. Font-size limits adapt to your window and display.",
         )
-        form = self.add_form()
+        form = QGridLayout()
+        form.setHorizontalSpacing(24)
+        form.setVerticalSpacing(16)
+        form.setColumnMinimumWidth(0, 120)
+        form.setColumnMinimumWidth(2, 120)
+        form.setColumnStretch(1, 1)
+        form.setColumnStretch(3, 1)
+        self.form_layout = form
+        self.card_layout.addLayout(form)
+
+        def add_pair(row: int, column: int, label_text: str, field: QWidget) -> None:
+            label = QLabel(label_text)
+            form.addWidget(label, row, column * 2)
+            form.addWidget(field, row, column * 2 + 1)
+
         self.theme = QComboBox()
         self.theme.addItem("System default", "system")
         self.theme.addItem("Light", "light")
         self.theme.addItem("Dark", "dark")
         _set_combo_value(self.theme, self.setting("ui.theme", "system"))
-        form.addRow("Theme", self.theme)
-
         self.font_family = QFontComboBox()
         stored_family = self.setting("ui.font.family", "Segoe UI")
         if isinstance(stored_family, str):
             self.font_family.setCurrentFont(QFont(stored_family))
         self.font_size = QSpinBox()
-        self.font_size.setRange(8, 24)
         self.font_size.setSuffix(" pt")
         stored_size = self.setting("ui.font.size", 10)
-        self.font_size.setValue(
+        self._saved_font_size = (
             stored_size
             if isinstance(stored_size, int) and not isinstance(stored_size, bool)
             else 10
         )
-        form.addRow("Font family", self.font_family)
-        form.addRow("Font size", self.font_size)
-
+        self._font_size_user_changed = False
+        self._font_window: QWidget | None = None
+        minimum_size, maximum_size = theme_manager.font_size_limits(self.window())
+        self.font_size.setRange(minimum_size, maximum_size)
+        self.font_size.setValue(min(maximum_size, max(minimum_size, self._saved_font_size)))
+        self.font_size.valueChanged.connect(self._mark_font_size_changed)
         self.color_fields: dict[str, QLineEdit] = {}
+        color_rows: dict[str, QWidget] = {}
         selected_theme = self.theme.currentData()
         self._previous_theme = selected_theme if isinstance(selected_theme, str) else "system"
         defaults = theme_manager.default_colors(self._previous_theme)
         saved_colors = theme_manager.saved_colors(self._previous_theme)
-        for label, name in self._COLORS:
+        for _, name in self._COLORS:
             stored_value = saved_colors[name]
             default = defaults[name]
             line_edit = QLineEdit(str(stored_value if stored_value is not None else default))
             line_edit.setMaxLength(7)
             line_edit.setPlaceholderText("#RRGGBB")
             choose_button = QPushButton("Choose...")
-            choose_button.clicked.connect(
-                lambda _checked=False, field=line_edit: self._choose_color(field)
-            )
+            choose_button.clicked.connect(self._color_picker_slot(line_edit))
             color_row = QHBoxLayout()
+            color_row_widget = QWidget()
+            color_row.setContentsMargins(0, 0, 0, 0)
+            color_row_widget.setLayout(color_row)
             color_row.addWidget(line_edit, 1)
             color_row.addWidget(choose_button)
-            form.addRow(label, color_row)
+            color_rows[name] = color_row_widget
             self.color_fields[name] = line_edit
+
+        add_pair(0, 0, "Theme", self.theme)
+        add_pair(0, 1, "Font family", self.font_family)
+        add_pair(1, 0, "Font size", self.font_size)
+        add_pair(1, 1, "Accent", color_rows["accent"])
+        add_pair(2, 0, "Page background", color_rows["background"])
+        add_pair(2, 1, "Panel background", color_rows["surface"])
+        add_pair(3, 0, "Primary text", color_rows["text"])
+        add_pair(3, 1, "Secondary text", color_rows["muted_text"])
+        add_pair(4, 0, "Borders", color_rows["border"])
         self.theme.currentIndexChanged.connect(self._theme_changed)
         self.add_save_button(self._save)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        window = self.window()
+        if self._font_window is not window:
+            if self._font_window is not None:
+                self._font_window.removeEventFilter(self)
+            self._font_window = window
+            window.installEventFilter(self)
+        self._update_font_size_limits()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self._font_window and event.type() in {
+            QEvent.Type.Move,
+            QEvent.Type.Resize,
+            QEvent.Type.ScreenChangeInternal,
+        }:
+            QTimer.singleShot(0, self._update_font_size_limits)
+        return super().eventFilter(watched, event)
+
+    def _mark_font_size_changed(self) -> None:
+        self._font_size_user_changed = True
+
+    def _update_font_size_limits(self) -> None:
+        window = self._font_window or self.window()
+        minimum_size, maximum_size = self.theme_manager.font_size_limits(window)
+        effective_size = self.theme_manager.apply_for_window(window)
+        was_blocked = self.font_size.blockSignals(True)
+        self.font_size.setRange(minimum_size, maximum_size)
+        if not self._font_size_user_changed:
+            self.font_size.setValue(effective_size)
+        self.font_size.blockSignals(was_blocked)
 
     def _theme_changed(self) -> None:
         selected = self.theme.currentData()
@@ -354,6 +411,9 @@ class _AppearanceSettings(_SettingsForm):
         if selected.isValid():
             field.setText(selected.name())
 
+    def _color_picker_slot(self, field: QLineEdit) -> Callable[[], None]:
+        return lambda: self._choose_color(field)
+
     def _save(self) -> None:
         colors = {name: field.text().strip() for name, field in self.color_fields.items()}
         invalid = [
@@ -369,10 +429,11 @@ class _AppearanceSettings(_SettingsForm):
             return
         colors = {name: QColor(value).name() for name, value in colors.items()}
 
+        selected_font_size = self.font_size.value()
         values: dict[str, object] = {
             "ui.theme": self.theme.currentData(),
             "ui.font.family": self.font_family.currentFont().family(),
-            "ui.font.size": self.font_size.value(),
+            "ui.font.size": selected_font_size,
             **{f"ui.colors.{name}": value for name, value in colors.items()},
         }
         before = {
@@ -405,11 +466,14 @@ class _AppearanceSettings(_SettingsForm):
             self.configuration_service.get_setting(key) == value for key, value in values.items()
         )
         if saved or persisted:
+            self._saved_font_size = selected_font_size
+            self._font_size_user_changed = False
             self.theme_manager.apply(
                 str(values["ui.theme"]),
                 colors,
                 values["ui.font.family"],
                 values["ui.font.size"],
+                self.window(),
             )
 
 
