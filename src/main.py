@@ -1,5 +1,14 @@
+import traceback
+
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QLabel,
+    QMainWindow,
+    QPlainTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
 
 from src.core.bootstrap import ApplicationBootstrap
 
@@ -22,11 +31,22 @@ def main() -> int:
         status = QLabel(f"Connected\n{bootstrap.paths.local_database}")
         status.setStyleSheet("color: #16803c; font-size: 16px;")
     except Exception as exc:
-        status = QLabel(f"Connection failed\n{exc}")
+        details = traceback.format_exc()
+        print("SQLite startup failed:", flush=True)
+        print(details, flush=True)
+
+        status = QLabel(f"Connection failed: {exc}")
         status.setStyleSheet("color: #b42318; font-size: 16px;")
-    status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    status.setWordWrap(True)
-    layout.addWidget(status)
+        status.setWordWrap(True)
+        error_details = QPlainTextEdit()
+        error_details.setReadOnly(True)
+        error_details.setPlainText(details)
+        layout.addWidget(status)
+        layout.addWidget(error_details)
+    else:
+        status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        status.setWordWrap(True)
+        layout.addWidget(status)
     window.setCentralWidget(screen)
 
     app.aboutToQuit.connect(bootstrap.shutdown)
