@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -11,9 +12,11 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from sqlalchemy.exc import IntegrityError
 from src.services.audit_log_service import AuditLogService
+from src.services.credential_service import CredentialService
 from src.services.data_controller import DataController
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_REMEMBERED_LOGIN_REFERENCE = "remembered-local-login"
 
 
 class AuthenticationError(ValueError):
@@ -34,11 +37,44 @@ class AuthenticatedUser:
 class AuthenticationService:
     """Register accounts and verify credentials without exposing password hashes."""
 
-    def __init__(self, data_controller: DataController) -> None:
+    def __init__(
+        self,
+        data_controller: DataController,
+        credential_service: CredentialService | None = None,
+    ) -> None:
         self.data_controller = data_controller
         self.audit_log = AuditLogService(data_controller)
+        self.credential_service = credential_service or CredentialService()
         self.password_hasher = PasswordHasher()
         self._dummy_hash = self.password_hasher.hash("not-a-real-user-password")
+
+    def get_remembered_login(self) -> tuple[str, str] | None:
+        """Read saved sign-in details from the operating system credential store."""
+        raw = self.credential_service.retrieve(_REMEMBERED_LOGIN_REFERENCE)
+        if raw is None:
+            return None
+        try:
+            details = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+        email = details.get("email") if isinstance(details, dict) else None
+        password = details.get("password") if isinstance(details, dict) else None
+        if isinstance(email, str) and isinstance(password, str) and password:
+            return email, password
+        return None
+
+    def remember_login(self, email: str, password: str) -> None:
+        """Save local sign-in details in the operating system credential store."""
+        if not password:
+            raise AuthenticationError("Password is required to remember this sign-in.")
+        self.credential_service.store(
+            _REMEMBERED_LOGIN_REFERENCE,
+            json.dumps({"email": _normalize_email(email), "password": password}),
+        )
+
+    def forget_login(self) -> None:
+        """Remove saved sign-in details from the operating system credential store."""
+        self.credential_service.delete(_REMEMBERED_LOGIN_REFERENCE)
 
     def register(self, email: str, full_name: str, password: str) -> AuthenticatedUser:
         normalized_email = _normalize_email(email)

@@ -31,6 +31,21 @@
 - Run Alembic autogenerate against the business configuration, not the local
   one, and confirm it produces only the intended revision before committing.
 
+## Business database switching
+
+- Switching the standalone business database must first write dialect-specific
+  SQL snapshots for both the current and target backend under the application
+  data directory's `database-snapshots/` folder. Store each table's inserts in
+  its own folder and split files at 100 MB. Use a native database file snapshot
+  for Access. These snapshots contain business records, so do not place them in
+  the repository or log sensitive record data.
+- Run pending business Alembic migrations on the target before copying data.
+  Never change the saved active connection if connectivity, migration, snapshot
+  creation, data copy, or copy verification fails.
+- Do not overwrite a target that already contains business records. Require an
+  empty target database to avoid silently losing or merging data.
+- Keep a future restore UI tracked in `TODO.md` until implemented.
+
 ## Feature audit logging
 
 - Every feature that performs a non-view action must use
@@ -72,6 +87,9 @@
   password with the existing Argon2 service. Never store or write a password,
   password confirmation, or password hash into audit snapshots or metadata.
   Audit changes as a user update and keep only non-secret state in snapshots.
+- Remembered sign-in credentials must use `CredentialService` and the operating
+  system credential store. Never persist remembered passwords in app settings or
+  the business database.
 - Cloud password recovery requires verified account email and a server-side,
   single-use, expiring reset token delivered by the configured email provider.
   Keep account-existence responses generic, rate-limit requests and token

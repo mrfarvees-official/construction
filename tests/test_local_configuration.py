@@ -140,8 +140,8 @@ def test_connection_spec_uses_database_pool_settings(configuration_service):
     ("backend", "drivername", "port"),
     [
         ("postgresql", "postgresql+psycopg", 5432),
-        ("mysql", "mysql", 3306),
-        ("mariadb", "mariadb", 3306),
+        ("mysql", "mysql+pymysql", 3306),
+        ("mariadb", "mariadb+pymysql", 3306),
         ("sqlserver", "mssql+pyodbc", 1433),
     ],
 )

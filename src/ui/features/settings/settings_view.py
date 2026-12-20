@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Mapping
+from pathlib import Path
 
 from keyring.errors import KeyringError
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
@@ -34,8 +35,11 @@ from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 from src.core.exceptions import ConfigurationError
 from src.core.operating_mode import OperatingMode
+from src.core.paths import AppPaths
+from src.infrastructure.database.providers import ConnectionSpec
 from src.services.audit_log_service import AuditLoggingError, AuditLogService
 from src.services.configuration_service import ConfigurationService
+from src.services.database_switch_service import DatabaseSwitchService
 from src.ui.shared.theme_manager import ThemeManager
 
 logger = logging.getLogger(__name__)
@@ -73,10 +77,8 @@ class SettingsView(QWidget):
 
         title = QLabel("Settings")
         title.setObjectName("heading")
-        title.setStyleSheet("font-size: 25px; font-weight: 700;")
         subtitle = QLabel("Manage preferences and connection settings for this workspace.")
         subtitle.setObjectName("mutedText")
-        subtitle.setStyleSheet("font-size: 13px;")
         layout.addWidget(title)
         layout.addWidget(subtitle)
 
@@ -164,10 +166,10 @@ class _SettingsForm(QWidget):
 
     def add_heading(self, title: str, description: str) -> None:
         heading = QLabel(title)
-        heading.setStyleSheet("font-size: 16px; font-weight: 600;")
+        heading.setObjectName("formHeading")
         note = QLabel(description)
         note.setObjectName("mutedText")
-        note.setStyleSheet("font-size: 12px;")
+        note.setObjectName("formNote")
         note.setWordWrap(True)
         self.card_layout.addWidget(heading)
         self.card_layout.addWidget(note)
@@ -293,6 +295,7 @@ class _AppearanceSettings(_SettingsForm):
         ("Secondary text", "muted_text"),
         ("Borders", "border"),
         ("Hover background", "hover"),
+        ("Hover text", "hover_text"),
     )
 
     def __init__(
@@ -345,6 +348,44 @@ class _AppearanceSettings(_SettingsForm):
         self.font_size.setRange(minimum_size, maximum_size)
         self.font_size.setValue(min(maximum_size, max(minimum_size, self._saved_font_size)))
         self.font_size.valueChanged.connect(self._mark_font_size_changed)
+
+        def make_weight_control(key: str, default: int) -> QComboBox:
+            control = QComboBox()
+            for label, weight in (
+                ("Regular", 400),
+                ("Medium", 500),
+                ("Semibold", 600),
+                ("Bold", 700),
+                ("Extra bold", 800),
+            ):
+                control.addItem(label, weight)
+            _set_combo_value(control, self.setting(key, default))
+            return control
+
+        self.font_weight = make_weight_control("ui.font.weight", 400)
+        self.font_italic = QCheckBox("Italic")
+        self.font_italic.setChecked(self.setting("ui.font.italic", False) is True)
+        self.hover_font_weight = make_weight_control("ui.font.hover.weight", 600)
+        self.hover_font_italic = QCheckBox("Italic")
+        self.hover_font_italic.setChecked(self.setting("ui.font.hover.italic", False) is True)
+
+        self.corner_radius = QSpinBox()
+        self.corner_radius.setRange(0, 32)
+        self.corner_radius.setSuffix(" px")
+        self.corner_radius.setValue(self.setting("ui.style.corner_radius_px", 8))
+        self.common_margin = QSpinBox()
+        self.common_margin.setRange(0, 32)
+        self.common_margin.setSuffix(" px")
+        self.common_margin.setValue(self.setting("ui.layout.margin_px", 4))
+        self.common_padding = QSpinBox()
+        self.common_padding.setRange(0, 32)
+        self.common_padding.setSuffix(" px")
+        self.common_padding.setValue(self.setting("ui.layout.padding_px", 8))
+        self.common_spacing = QSpinBox()
+        self.common_spacing.setRange(0, 32)
+        self.common_spacing.setSuffix(" px")
+        self.common_spacing.setValue(self.setting("ui.layout.spacing_px", 8))
+
         self.color_fields: dict[str, QLineEdit] = {}
         color_rows: dict[str, QWidget] = {}
         selected_theme = self.theme.currentData()
@@ -378,6 +419,15 @@ class _AppearanceSettings(_SettingsForm):
         add_pair(3, 1, "Secondary text", color_rows["muted_text"])
         add_pair(4, 0, "Borders", color_rows["border"])
         add_pair(4, 1, "Hover background", color_rows["hover"])
+        add_pair(5, 0, "Hover text", color_rows["hover_text"])
+        add_pair(5, 1, "Font weight", self.font_weight)
+        add_pair(6, 0, "Font style", self.font_italic)
+        add_pair(6, 1, "Hover font weight", self.hover_font_weight)
+        add_pair(7, 0, "Hover font style", self.hover_font_italic)
+        add_pair(7, 1, "Corner radius", self.corner_radius)
+        add_pair(8, 0, "Common margin", self.common_margin)
+        add_pair(8, 1, "Common padding", self.common_padding)
+        add_pair(9, 0, "Common spacing", self.common_spacing)
         self.theme.currentIndexChanged.connect(self._theme_changed)
         self.add_save_button(self._save)
 
@@ -453,12 +503,28 @@ class _AppearanceSettings(_SettingsForm):
             "ui.theme": self.theme.currentData(),
             "ui.font.family": self.font_family.currentFont().family(),
             "ui.font.size": selected_font_size,
+            "ui.font.weight": self.font_weight.currentData(),
+            "ui.font.italic": self.font_italic.isChecked(),
+            "ui.font.hover.weight": self.hover_font_weight.currentData(),
+            "ui.font.hover.italic": self.hover_font_italic.isChecked(),
+            "ui.style.corner_radius_px": self.corner_radius.value(),
+            "ui.layout.margin_px": self.common_margin.value(),
+            "ui.layout.padding_px": self.common_padding.value(),
+            "ui.layout.spacing_px": self.common_spacing.value(),
             **{f"ui.colors.{name}": value for name, value in colors.items()},
         }
         before = {
             "theme": self.setting("ui.theme", "system"),
             "font_family": self.setting("ui.font.family", "Segoe UI"),
             "font_size": self.setting("ui.font.size", 10),
+            "font_weight": self.setting("ui.font.weight", 400),
+            "font_italic": self.setting("ui.font.italic", False),
+            "hover_font_weight": self.setting("ui.font.hover.weight", 600),
+            "hover_font_italic": self.setting("ui.font.hover.italic", False),
+            "corner_radius": self.setting("ui.style.corner_radius_px", 8),
+            "common_margin": self.setting("ui.layout.margin_px", 4),
+            "common_padding": self.setting("ui.layout.padding_px", 8),
+            "common_spacing": self.setting("ui.layout.spacing_px", 8),
             **{
                 f"color_{name}": self.setting(
                     f"ui.colors.{name}",
@@ -473,6 +539,14 @@ class _AppearanceSettings(_SettingsForm):
             "theme": values["ui.theme"],
             "font_family": values["ui.font.family"],
             "font_size": values["ui.font.size"],
+            "font_weight": values["ui.font.weight"],
+            "font_italic": values["ui.font.italic"],
+            "hover_font_weight": values["ui.font.hover.weight"],
+            "hover_font_italic": values["ui.font.hover.italic"],
+            "corner_radius": values["ui.style.corner_radius_px"],
+            "common_margin": values["ui.layout.margin_px"],
+            "common_padding": values["ui.layout.padding_px"],
+            "common_spacing": values["ui.layout.spacing_px"],
             **{f"color_{name}": value for name, value in colors.items()},
         }
         saved = self.save(
@@ -663,7 +737,9 @@ class _DatabaseSettings(_SettingsForm):
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.password.setPlaceholderText(
-            "Leave blank to keep the saved password"
+            "Optional for MySQL/MariaDB"
+            if current_backend in {"mysql", "mariadb"} and not self._password_configured
+            else "Leave blank to keep the saved password"
             if self._password_configured
             else "Required for server databases"
         )
@@ -798,6 +874,8 @@ class _DatabaseSettings(_SettingsForm):
         self.password.setPlaceholderText(
             "Optional for protected database files"
             if backend_name == "access"
+            else "Optional for MySQL/MariaDB"
+            if backend_name in {"mysql", "mariadb"} and not self._password_configured
             else "Leave blank to keep the saved password"
             if self._password_configured
             else "Required for server databases"
@@ -848,6 +926,17 @@ class _DatabaseSettings(_SettingsForm):
         password = None
         if backend != "sqlite":
             password = self.password.text() or self._legacy_password
+            if not password and self._password_configured:
+                try:
+                    password = self.configuration_service.credential_service.retrieve(
+                        self._password_reference
+                    )
+                except KeyringError:
+                    self._show_validation_error(
+                        "The saved database password is unavailable in the OS credential manager."
+                    )
+                    logger.exception("Could not retrieve the saved business database password.")
+                    return
         username = self.username.text().strip()
         values: dict[str, object]
         if backend == "sqlite":
@@ -869,6 +958,7 @@ class _DatabaseSettings(_SettingsForm):
                     backend,
                     database_name=database_name,
                     username=username,
+                    password=password,
                     access_file=database_name,
                     access_driver=self.access_driver.currentText().strip(),
                 )
@@ -883,7 +973,11 @@ class _DatabaseSettings(_SettingsForm):
                     "Enter the server, database name, and username for this SQL backend."
                 )
                 return
-            if not password and not self._password_configured:
+            if (
+                not password
+                and not self._password_configured
+                and backend not in {"mysql", "mariadb"}
+            ):
                 self._show_validation_error("Enter a password for this SQL backend.")
                 return
             try:
@@ -893,6 +987,7 @@ class _DatabaseSettings(_SettingsForm):
                     host=host,
                     port=self.port.value(),
                     username=username,
+                    password=password,
                     sqlserver_driver=self.sqlserver_driver.currentText().strip(),
                 )
             except ConfigurationError as exc:
@@ -944,9 +1039,43 @@ class _DatabaseSettings(_SettingsForm):
         }
 
         settings_persisted = False
+        snapshot_names: tuple[str, str] | None = None
 
         def persist_database_settings() -> None:
-            nonlocal settings_persisted
+            nonlocal settings_persisted, snapshot_names
+            current_spec = self.configuration_service.get_connection_spec()
+            target_spec = ConnectionSpec(
+                backend=backend,
+                options={
+                    "url": url,
+                    "pool_pre_ping": values["database.pool_pre_ping"],
+                    "pool_recycle": values["database.pool_recycle_seconds"],
+                },
+            )
+            current_url = current_spec.options.get("url")
+            same_database = False
+            if current_spec.backend == backend and isinstance(current_url, (str, type(url))):
+                try:
+                    current_url_value = (
+                        make_url(current_url) if isinstance(current_url, str) else current_url
+                    )
+                    same_database = current_url_value == url
+                except ArgumentError:
+                    same_database = False
+            if not same_database:
+                snapshot_directory = AppPaths.create().data_dir / "database-snapshots"
+                switch_service = DatabaseSwitchService(
+                    Path(__file__).resolve().parents[4], snapshot_directory
+                )
+                try:
+                    source_snapshot, target_snapshot = switch_service.prepare_switch(
+                        current_spec,
+                        target_spec,
+                    )
+                except Exception as exc:
+                    logger.exception("Could not prepare business database switch.")
+                    raise ConfigurationError(str(exc)) from exc
+                snapshot_names = (source_snapshot.name, target_snapshot.name)
             if password:
                 try:
                     self.configuration_service.credential_service.store(reference, password)
@@ -968,10 +1097,20 @@ class _DatabaseSettings(_SettingsForm):
             self._legacy_password = None
             self.password.clear()
             self.password.setPlaceholderText(
-                "Leave blank to keep the saved password"
+                "Optional for MySQL/MariaDB"
+                if backend in {"mysql", "mariadb"} and not self._password_configured
+                else "Leave blank to keep the saved password"
                 if self._password_configured
                 else "Required for server databases"
             )
+            if snapshot_names is not None:
+                self.status.setText(
+                    f"Database snapshots saved: {snapshot_names[0]} and {snapshot_names[1]}. "
+                    "Restart the application to connect to the new database."
+                )
+                self.status.setProperty("status", "success")
+                self.status.style().unpolish(self.status)
+                self.status.style().polish(self.status)
 
 
 class _HostSettings(_SettingsForm):
@@ -1077,7 +1216,7 @@ class _CloudSettingsView(QWidget):
         panel_layout.setContentsMargins(32, 40, 32, 40)
         panel_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title = QLabel("Cloud settings")
-        title.setStyleSheet("font-size: 17px; font-weight: 600;")
+        title.setObjectName("formHeading")
         note = QLabel("Cloud settings will be available in a future update.")
         note.setObjectName("mutedText")
         panel_layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)

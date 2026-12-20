@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import logging
 
+from keyring.errors import KeyringError
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QMoveEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QFormLayout,
     QFrame,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -56,6 +60,7 @@ class AuthWindow(QMainWindow):
         self._create_login_page()
         self._create_reset_page()
         self._create_signup_page()
+        self._load_remembered_login()
         self.auth_pages.setCurrentWidget(self.login_page)
         self.pages.addWidget(self.auth_pages)
         self.pages.setCurrentWidget(self.auth_pages)
@@ -79,20 +84,34 @@ class AuthWindow(QMainWindow):
         form.addRow("Password", self.login_password)
         layout.addLayout(form)
 
+        self.forgot_password_link = QLabel('<a href="local-password-change">Forgot password?</a>')
+        self.forgot_password_link.setObjectName("authLink")
+        self.forgot_password_link.setTextInteractionFlags(
+            Qt.TextInteractionFlag.LinksAccessibleByMouse
+        )
+        self.forgot_password_link.linkActivated.connect(lambda _link: self._show_change_password())
+        password_link_row = QHBoxLayout()
+        password_link_row.addStretch(1)
+        password_link_row.addWidget(self.forgot_password_link)
+        layout.addLayout(password_link_row)
+
+        self.remember_me = QCheckBox("Remember me")
+        self.remember_me.toggled.connect(self._remember_me_toggled)
+        layout.addWidget(self.remember_me)
+
         self.login_message = QLabel()
         self.login_message.setWordWrap(True)
         layout.addWidget(self.login_message)
 
+        button_row = QHBoxLayout()
         login_button = QPushButton("Sign in")
         login_button.setProperty("primary", True)
         login_button.clicked.connect(self._login)
-        layout.addWidget(login_button)
-        signup_button = QPushButton("Create an account")
+        signup_button = QPushButton("Sign up")
         signup_button.clicked.connect(self._show_signup)
-        layout.addWidget(signup_button)
-        change_password_button = QPushButton("Change password")
-        change_password_button.clicked.connect(self._show_change_password)
-        layout.addWidget(change_password_button)
+        button_row.addWidget(login_button, 1)
+        button_row.addWidget(signup_button, 1)
+        layout.addLayout(button_row)
         self.auth_pages.addWidget(self.login_page)
 
     def _create_reset_page(self) -> None:
@@ -126,13 +145,15 @@ class AuthWindow(QMainWindow):
         self.reset_message.setWordWrap(True)
         layout.addWidget(self.reset_message)
 
+        button_row = QHBoxLayout()
         change_button = QPushButton("Change password")
         change_button.setProperty("primary", True)
         change_button.clicked.connect(self._change_password)
-        layout.addWidget(change_button)
         login_button = QPushButton("Back to sign in")
         login_button.clicked.connect(self._show_login)
-        layout.addWidget(login_button)
+        button_row.addWidget(change_button, 1)
+        button_row.addWidget(login_button, 1)
+        layout.addLayout(button_row)
         self.auth_pages.addWidget(self.reset_page)
 
     def _create_signup_page(self) -> None:
@@ -164,13 +185,15 @@ class AuthWindow(QMainWindow):
         self.signup_message.setWordWrap(True)
         layout.addWidget(self.signup_message)
 
+        button_row = QHBoxLayout()
         signup_button = QPushButton("Create account")
         signup_button.setProperty("primary", True)
         signup_button.clicked.connect(self._register)
-        layout.addWidget(signup_button)
         login_button = QPushButton("Back to sign in")
         login_button.clicked.connect(self._show_login)
-        layout.addWidget(login_button)
+        button_row.addWidget(signup_button, 1)
+        button_row.addWidget(login_button, 1)
+        layout.addLayout(button_row)
         self.auth_pages.addWidget(self.signup_page)
 
     def _create_centered_panel(self, page: QWidget) -> QVBoxLayout:
@@ -202,8 +225,50 @@ class AuthWindow(QMainWindow):
             logger.exception("Could not complete sign-in against the business database.")
             self.login_message.setText("Sign-in failed because the user database is unavailable.")
         else:
+            try:
+                if self.remember_me.isChecked():
+                    self.authentication_service.remember_login(
+                        self.login_email.text(),
+                        self.login_password.text(),
+                    )
+            except (AuthenticationError, KeyringError):
+                logger.exception("Could not update remembered sign-in credentials.")
+                QMessageBox.warning(
+                    self,
+                    "Remember me unavailable",
+                    "Sign-in succeeded, but saved credentials could not be updated in the "
+                    "operating system credential store.",
+                )
             self.login_password.clear()
             self._show_dashboard(user)
+
+    def _load_remembered_login(self) -> None:
+        try:
+            remembered = self.authentication_service.get_remembered_login()
+        except KeyringError:
+            logger.warning("Could not read remembered sign-in credentials.")
+            return
+        if remembered is None:
+            self.login_password.clear()
+            return
+
+        email, password = remembered
+        self.login_email.setText(email)
+        self.login_password.setText(password)
+        self.remember_me.setChecked(True)
+
+    def _remember_me_toggled(self, checked: bool) -> None:
+        if checked:
+            return
+        try:
+            self.authentication_service.forget_login()
+        except KeyringError:
+            logger.warning("Could not remove remembered sign-in credentials.")
+            QMessageBox.warning(
+                self,
+                "Saved credentials remain",
+                "The operating system credential store could not remove the saved sign-in.",
+            )
 
     def _register(self) -> None:
         if self.signup_password.text() != self.signup_confirmation.text():
@@ -308,7 +373,10 @@ class AuthWindow(QMainWindow):
             self.dashboard.deleteLater()
             self.dashboard = None
         self.showNormal()
-        self.login_password.clear()
+        if self.remember_me.isChecked():
+            self._load_remembered_login()
+        else:
+            self.login_password.clear()
         self.reset_current_password.clear()
         self.reset_password.clear()
         self.reset_confirmation.clear()

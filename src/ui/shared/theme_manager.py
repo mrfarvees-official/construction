@@ -13,7 +13,16 @@ from src.services.configuration_service import ConfigurationService
 
 _LIGHT_COLORS = {
     name: str(LOCAL_SETTINGS[f"ui.colors.{name}"][0])
-    for name in ("accent", "background", "surface", "text", "muted_text", "border", "hover")
+    for name in (
+        "accent",
+        "background",
+        "surface",
+        "text",
+        "muted_text",
+        "border",
+        "hover",
+        "hover_text",
+    )
 }
 _DARK_COLORS = {
     "accent": "#84ADFF",
@@ -23,6 +32,7 @@ _DARK_COLORS = {
     "muted_text": "#98A2B3",
     "border": "#344054",
     "hover": "#344054",
+    "hover_text": "#FFFFFF",
 }
 _COLOR_KEYS = {
     "accent": "ui.colors.accent",
@@ -32,6 +42,7 @@ _COLOR_KEYS = {
     "muted_text": "ui.colors.muted_text",
     "border": "ui.colors.border",
     "hover": "ui.colors.hover",
+    "hover_text": "ui.colors.hover_text",
 }
 MIN_FONT_SIZE = 8
 MAX_FONT_SIZE = 32
@@ -51,10 +62,7 @@ class ThemeManager:
         self._preferred_font_family = app.font().family()
         self._preferred_font_size = app.font().pointSize()
         self._applied_font_size = app.font().pointSize()
-        self._active_colors: dict[str, str] | None = None
-        self._preferred_font_family = app.font().family()
-        self._preferred_font_size = app.font().pointSize()
-        self._applied_font_size = app.font().pointSize()
+        self._style_preferences = self.style_preferences()
 
     def default_colors(self, theme: str) -> dict[str, str]:
         if theme == "system":
@@ -66,6 +74,7 @@ class ThemeManager:
                 "muted_text": self._system_palette.color(QPalette.ColorRole.PlaceholderText).name(),
                 "border": self._system_palette.color(QPalette.ColorRole.Mid).name(),
                 "hover": _LIGHT_COLORS["hover"],
+                "hover_text": _LIGHT_COLORS["hover_text"],
             }
         return dict(_DARK_COLORS if theme == "dark" else _LIGHT_COLORS)
 
@@ -111,6 +120,45 @@ class ThemeManager:
             colors[name] = value if value is not None else theme_defaults[name]
         return colors
 
+    def style_preferences(self) -> dict[str, object]:
+        """Read and clamp shared typography and spacing preferences."""
+        defaults = {
+            "font_weight": 400,
+            "font_italic": False,
+            "hover_font_weight": 600,
+            "hover_font_italic": False,
+            "corner_radius": 8,
+            "margin": 4,
+            "padding": 8,
+            "spacing": 8,
+        }
+        setting_keys = {
+            "font_weight": "ui.font.weight",
+            "font_italic": "ui.font.italic",
+            "hover_font_weight": "ui.font.hover.weight",
+            "hover_font_italic": "ui.font.hover.italic",
+            "corner_radius": "ui.style.corner_radius_px",
+            "margin": "ui.layout.margin_px",
+            "padding": "ui.layout.padding_px",
+            "spacing": "ui.layout.spacing_px",
+        }
+        values = {name: self.configuration_service.get_setting(key) for name, key in setting_keys.items()}
+        weights = (400, 500, 600, 700, 800)
+        result: dict[str, object] = {}
+        for name, default in defaults.items():
+            value = values[name]
+            if name in {"font_weight", "hover_font_weight"}:
+                result[name] = value if isinstance(value, int) and value in weights else default
+            elif name in {"font_italic", "hover_font_italic"}:
+                result[name] = value if isinstance(value, bool) else default
+            else:
+                result[name] = (
+                    min(32, max(0, value))
+                    if isinstance(value, int) and not isinstance(value, bool)
+                    else default
+                )
+        return result
+
     def apply(
         self,
         theme: str,
@@ -148,6 +196,8 @@ class ThemeManager:
         )
         resolved["accent_text"] = "#000000" if accent_luminance > 0.55 else "#FFFFFF"
         palette.setColor(QPalette.ColorRole.HighlightedText, QColor(resolved["accent_text"]))
+        palette.setColor(QPalette.ColorRole.Link, QColor(resolved["accent"]))
+        palette.setColor(QPalette.ColorRole.LinkVisited, QColor(resolved["accent"]))
         palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(resolved["muted_text"]))
         self.app.setPalette(palette)
         configured_family = font_family or self.configuration_service.get_setting("ui.font.family")
@@ -163,6 +213,7 @@ class ThemeManager:
         self._preferred_font_family = family
         self._preferred_font_size = requested_size
         self._active_colors = resolved
+        self._style_preferences = self.style_preferences()
         self._apply_font_size(requested_size, window, force=True)
 
     def _apply_font_size(
@@ -175,9 +226,14 @@ class ThemeManager:
         minimum_size, maximum_size = self.font_size_limits(window)
         size = min(maximum_size, max(minimum_size, requested_size))
         if force or size != self._applied_font_size:
-            self.app.setFont(QFont(self._preferred_font_family, size))
+            font = QFont(self._preferred_font_family, size)
+            font.setWeight(QFont.Weight(int(self._style_preferences["font_weight"])))
+            font.setItalic(bool(self._style_preferences["font_italic"]))
+            self.app.setFont(font)
             if self._active_colors is not None:
-                self.app.setStyleSheet(_application_style(self._active_colors, size))
+                self.app.setStyleSheet(
+                    _application_style(self._active_colors, size, self._style_preferences)
+                )
             self._applied_font_size = size
         return size
 
@@ -186,10 +242,22 @@ def maximum_font_size_for_dimensions(width: int, height: int) -> int:
     return max(MIN_FONT_SIZE + 2, min(MAX_FONT_SIZE, width // 80, height // 40))
 
 
-def _application_style(colors: Mapping[str, str], font_size: int) -> str:
-    vertical_padding = max(8, round(font_size * 0.65))
-    horizontal_padding = max(10, round(font_size * 0.9))
+def _application_style(
+    colors: Mapping[str, str],
+    font_size: int,
+    style: Mapping[str, object],
+) -> str:
+    vertical_padding = int(style["padding"])
+    horizontal_padding = int(style["padding"])
+    common_margin = int(style["margin"])
+    corner_radius = int(style["corner_radius"])
+    common_spacing = int(style["spacing"])
+    hover_weight = int(style["hover_font_weight"])
+    hover_italic = "italic" if style["hover_font_italic"] else "normal"
     minimum_height = round(font_size * 2.2)
+    small_font_size = max(8, round(font_size * 0.9))
+    body_font_size = max(8, round(font_size * 1.3))
+    heading_font_size = max(12, round(font_size * 2.5))
     arrow_padding = horizontal_padding + 28
     arrow_width = max(22, horizontal_padding + 8)
     surface = QColor(colors["surface"])
@@ -198,25 +266,31 @@ def _application_style(colors: Mapping[str, str], font_size: int) -> str:
     arrow_down = (icon_directory / f"chevron-down{arrow_suffix}.svg").as_posix()
     arrow_up = (icon_directory / f"chevron-up{arrow_suffix}.svg").as_posix()
     return f"""
-    QWidget {{ color: {colors["text"]}; }}
+    QWidget {{
+        color: {colors["text"]};
+        font-weight: {int(style["font_weight"])};
+        font-style: {"italic" if style["font_italic"] else "normal"};
+    }}
     QMainWindow, QStackedWidget, QWidget#contentPanel, QWidget#authPage {{
         background: {colors["background"]};
     }}
     QLabel {{ background: transparent; }}
+    QLabel#authLink {{ padding-top: 2px; }}
     QFrame#sidebar, QFrame#authPanel, QFrame#settingsCard, QFrame#activityCard,
     QFrame#emptyPanel, QFrame#cloudPanel, QFrame#metricCard {{
         background: {colors["surface"]};
         border: 1px solid {colors["border"]};
-        border-radius: 8px;
+        border-radius: {corner_radius}px;
     }}
     QFrame#sidebar {{ border-top: 0; border-bottom: 0; border-left: 0; border-radius: 0; }}
-    QFrame#profileCard {{ background: {colors["background"]}; border: 0; border-radius: 8px; }}
+    QFrame#profileCard {{ background: {colors["background"]}; border: 0; border-radius: {corner_radius}px; }}
     QToolButton#profileButton {{
         color: {colors["text"]};
         background: {colors["background"]};
         border: 0;
-        border-radius: 8px;
+        border-radius: {corner_radius}px;
         padding: {vertical_padding}px 36px {vertical_padding}px {horizontal_padding}px;
+        margin: {common_margin}px;
         text-align: left;
         font-weight: 600;
     }}
@@ -226,36 +300,66 @@ def _application_style(colors: Mapping[str, str], font_size: int) -> str:
         width: 14px;
         right: 12px;
     }}
-    QToolButton#profileButton:hover {{ background: {colors["hover"]}; }}
+    QToolButton#profileButton:hover {{
+        color: {colors["hover_text"]};
+        background: {colors["hover"]};
+        font-weight: {hover_weight};
+        font-style: {hover_italic};
+    }}
     QMenu {{
         color: {colors["text"]};
         background: {colors["surface"]};
         border: 1px solid {colors["border"]};
-        padding: 4px;
+        padding: {vertical_padding}px;
+        border-radius: {corner_radius}px;
     }}
-    QMenu::item {{ padding: {vertical_padding}px 20px; border-radius: 4px; }}
+    QMenu::item {{ padding: {vertical_padding}px 20px; border-radius: {corner_radius}px; }}
     QMenu::item:selected {{ color: {colors["accent_text"]}; background: {colors["accent"]}; }}
     QTabWidget::pane {{ background: transparent; border: 0; }}
-    QLabel#heading, QLabel#brand {{ color: {colors["text"]}; }}
+    QLabel#heading {{ color: {colors["text"]}; font-size: {heading_font_size}px; font-weight: 700; }}
+    QLabel#brand {{ color: {colors["text"]}; font-size: {round(font_size * 1.7)}px; font-weight: 700; }}
     QLabel#mutedText, QLabel#brandSubtitle, QLabel#sectionLabel {{ color: {colors["muted_text"]}; }}
+    QLabel#brandSubtitle, QLabel#sectionLabel {{ font-size: {small_font_size}px; font-weight: 600; }}
+    QLabel#sectionLabel {{ padding: {common_spacing * 2}px {horizontal_padding}px {vertical_padding}px; font-weight: 700; }}
+    QLabel#activityTitle {{ font-size: {round(font_size * 1.5)}px; font-weight: 600; }}
+    QLabel#metricCaption {{ font-size: {body_font_size}px; }}
+    QLabel#metricValue {{ font-size: {round(font_size * 2.4)}px; font-weight: 700; }}
+    QLabel#emptyMessage {{ font-size: {round(font_size * 1.6)}px; font-weight: 600; }}
+    QLabel#emptyHint {{ padding-top: {vertical_padding * 2}px; }}
+    QLabel#formHeading {{ font-size: {round(font_size * 1.6)}px; font-weight: 600; }}
+    QLabel#formNote {{ font-size: {small_font_size}px; }}
+    QLabel#mutedText {{ font-size: {body_font_size}px; }}
     QLabel[status="error"] {{ color: #B42318; }}
     QLabel[status="success"] {{ color: #067647; }}
     QPushButton {{
         color: {colors["text"]};
         background: {colors["surface"]};
         border: 1px solid {colors["border"]};
-        border-radius: 6px;
+        border-radius: {corner_radius}px;
         padding: {vertical_padding}px {horizontal_padding}px;
+        margin: {common_margin}px;
         min-height: {minimum_height}px;
     }}
-    QPushButton:hover {{ border-color: {colors["accent"]}; }}
+    QPushButton:hover {{
+        color: {colors["hover_text"]};
+        background: {colors["hover"]};
+        border-color: {colors["accent"]};
+        font-weight: {hover_weight};
+        font-style: {hover_italic};
+    }}
     QPushButton[primary="true"] {{
         color: {colors["accent_text"]};
         background: {colors["accent"]};
         border: 0;
         font-weight: 600;
     }}
-    QPushButton[primary="true"]:hover {{ border: 1px solid {colors["accent"]}; }}
+    QPushButton[primary="true"]:hover {{
+        background: {colors["hover"]};
+        color: {colors["hover_text"]};
+        border: 1px solid {colors["accent"]};
+        font-weight: {hover_weight};
+        font-style: {hover_italic};
+    }}
     QPushButton[active="true"] {{
         color: {colors["accent"]};
         background: {colors["background"]};
@@ -269,13 +373,19 @@ def _application_style(colors: Mapping[str, str], font_size: int) -> str:
         text-align: left;
         padding: {vertical_padding}px {horizontal_padding}px;
     }}
-    QPushButton#sidebarNav:hover {{ background: {colors["hover"]}; }}
+    QPushButton#sidebarNav:hover {{
+        color: {colors["hover_text"]};
+        background: {colors["hover"]};
+        font-weight: {hover_weight};
+        font-style: {hover_italic};
+    }}
     QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QAbstractSpinBox {{
         color: {colors["text"]};
         background: {colors["surface"]};
         border: 1px solid {colors["border"]};
-        border-radius: 5px;
+        border-radius: {corner_radius}px;
         padding: {vertical_padding}px {horizontal_padding}px;
+        margin: {common_margin}px;
         min-height: {minimum_height}px;
         selection-background-color: {colors["accent"]};
     }}
@@ -312,7 +422,7 @@ def _application_style(colors: Mapping[str, str], font_size: int) -> str:
         width: 12px;
         height: 12px;
     }}
-    QCheckBox {{ color: {colors["text"]}; spacing: {horizontal_padding // 2}px; }}
+    QCheckBox {{ color: {colors["text"]}; spacing: {common_spacing}px; margin: {common_margin}px; }}
     QCheckBox::indicator {{
         width: {max(16, round(font_size * 1.25))}px;
         height: {max(16, round(font_size * 1.25))}px;
@@ -323,8 +433,8 @@ def _application_style(colors: Mapping[str, str], font_size: int) -> str:
         border: 0;
         border-bottom: 2px solid transparent;
         padding: {vertical_padding}px {horizontal_padding}px;
-        margin-right: 8px;
-        font-size: 12px;
+        margin-right: {common_spacing}px;
+        font-size: {body_font_size}px;
         font-weight: 600;
     }}
     QTabBar::tab:selected {{ color: {colors["accent"]}; border-bottom-color: {colors["accent"]}; }}

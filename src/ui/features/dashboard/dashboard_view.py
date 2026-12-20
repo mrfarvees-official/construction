@@ -86,16 +86,13 @@ class DashboardView(QWidget):
         layout.setSpacing(4)
         brand = QLabel("CONSTRUCTION")
         brand.setObjectName("brand")
-        brand.setStyleSheet("font-size: 17px; font-weight: 700; letter-spacing: 1px;")
         subtitle = QLabel("PROJECT MANAGEMENT")
         subtitle.setObjectName("brandSubtitle")
-        subtitle.setStyleSheet("font-size: 10px; font-weight: 600; letter-spacing: 1px;")
         layout.addWidget(brand)
         layout.addWidget(subtitle)
 
         section = QLabel("WORKSPACE")
         section.setObjectName("sectionLabel")
-        section.setStyleSheet("font-size: 10px; font-weight: 700; padding: 18px 12px 6px;")
         layout.addWidget(section)
         for name, _ in _NAVIGATION:
             button = QPushButton(name)
@@ -112,7 +109,7 @@ class DashboardView(QWidget):
 
         profile_button = QToolButton()
         profile_button.setObjectName("profileButton")
-        profile_button.setText(f"{self.user.full_name}\n{self.user.email}")
+        profile_button.setText(f"  {self.user.full_name}\n  {self.user.email}")
         icon_path = Path(__file__).resolve().parents[2] / "shared" / "icons" / "user.svg"
         profile_button.setIcon(QIcon(str(icon_path)))
         profile_button.setIconSize(QSize(20, 20))
@@ -162,10 +159,8 @@ class _OverviewPage(QWidget):
 
         heading = QLabel("Dashboard")
         heading.setObjectName("heading")
-        heading.setStyleSheet("font-size: 25px; font-weight: 700;")
         subtitle = QLabel(f"Welcome back, {user_name}. Here is your project summary.")
         subtitle.setObjectName("mutedText")
-        subtitle.setStyleSheet("font-size: 13px;")
         layout.addWidget(heading)
         layout.addWidget(subtitle)
 
@@ -188,10 +183,10 @@ class _OverviewPage(QWidget):
         activity_layout = QVBoxLayout(activity)
         activity_layout.setContentsMargins(20, 18, 20, 20)
         activity_title = QLabel("Recent activity")
-        activity_title.setStyleSheet("font-size: 15px; font-weight: 600;")
+        activity_title.setObjectName("activityTitle")
         activity_empty = QLabel("Activity will appear here as your team works on projects.")
         activity_empty.setObjectName("mutedText")
-        activity_empty.setStyleSheet("padding-top: 20px;")
+        activity_empty.setObjectName("emptyHint")
         activity_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         activity_layout.addWidget(activity_title)
         activity_layout.addWidget(activity_empty, 1)
@@ -208,9 +203,9 @@ class _MetricCard(QFrame):
         layout.setSpacing(12)
         caption = QLabel(label)
         caption.setObjectName("mutedText")
-        caption.setStyleSheet("font-size: 12px;")
+        caption.setObjectName("metricCaption")
         number = QLabel(value)
-        number.setStyleSheet("font-size: 24px; font-weight: 700;")
+        number.setObjectName("metricValue")
         layout.addWidget(caption)
         layout.addWidget(number)
 
@@ -224,10 +219,8 @@ class _PlaceholderPage(QWidget):
 
         title = QLabel(title_text)
         title.setObjectName("heading")
-        title.setStyleSheet("font-size: 25px; font-weight: 700;")
         subtitle = QLabel(description)
         subtitle.setObjectName("mutedText")
-        subtitle.setStyleSheet("font-size: 13px;")
         layout.addWidget(title)
         layout.addWidget(subtitle)
 
@@ -237,7 +230,7 @@ class _PlaceholderPage(QWidget):
         empty_layout.setContentsMargins(24, 24, 24, 24)
         empty_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         message = QLabel(f"{title_text} workspace")
-        message.setStyleSheet("font-size: 16px; font-weight: 600;")
+        message.setObjectName("emptyMessage")
         note = QLabel("This workspace will be available in a future update.")
         note.setObjectName("mutedText")
         empty_layout.addWidget(message)

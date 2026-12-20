@@ -1,4 +1,10 @@
 todo:
+  - feature: Restore business database from a portable switch snapshot
+    dependency:
+      - Dialect-specific SQL source and target snapshots with per-table chunks under 100 MB
+      - Native Access database file snapshots
+      - Snapshot validation for schema version, backend metadata, and complete data payload
+      - A confirmation flow that prevents restoring into a non-empty database without explicit replacement handling
   - feature: Cloud password recovery with email verification
     dependency:
       - Cloud authentication API with a password reset request endpoint

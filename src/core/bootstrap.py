@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from alembic import command
 from alembic.config import Config
+from sqlalchemy.engine import URL
 from src.core.local_settings import LOCAL_SETTINGS
 from src.core.paths import AppPaths
 from src.infrastructure.database.local.connection import LocalDatabase
@@ -39,12 +40,16 @@ class ApplicationBootstrap:
         resolver = ConnectionResolver(self.configuration_service)
         spec: ConnectionSpec = resolver.resolve_spec()
         url = spec.options.get("url")
-        if not isinstance(url, str) or not url:
+        if isinstance(url, URL):
+            migration_url = url.render_as_string(hide_password=False)
+        elif isinstance(url, str) and url:
+            migration_url = url
+        else:
             raise ValueError("The configured SQL database URL is missing.")
 
         project_root = Path(__file__).resolve().parents[2]
         migration_config = Config(str(project_root / "alembic-business.ini"))
-        with patch.dict(os.environ, {"CONSTRUCTION_DATABASE_URL": url}):
+        with patch.dict(os.environ, {"CONSTRUCTION_DATABASE_URL": migration_url}):
             command.upgrade(migration_config, "head")
 
         self.business_data_controller = resolver.resolve_connection()

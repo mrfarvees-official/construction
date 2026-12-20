@@ -276,7 +276,7 @@ def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
         ):
             connection_spec = configuration_service.get_connection_spec()
         database_url = connection_spec.options["url"]
-        assert database_url.drivername == "mysql"
+        assert database_url.drivername == "mysql+pymysql"
         assert database_url.host == "db.example.test"
         assert database_url.database == "construction"
         assert database_url.username == "construction_app"

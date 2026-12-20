@@ -2,7 +2,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from keyring.errors import KeyringError
-from sqlalchemy.engine import URL
+from sqlalchemy.engine import URL, make_url
 from src.core.exceptions import ConfigurationError
 from src.core.operating_mode import OperatingMode
 from src.infrastructure.database.local.connection import LocalDatabase
@@ -95,6 +95,10 @@ class ConfigurationService:
                 url = self._build_database_url(repository, backend)
             elif connection_mode == "url":
                 url = url_setting.value if url_setting else "sqlite:///business.db"
+                if isinstance(url, str) and backend in {"mysql", "mariadb"}:
+                    parsed_url = make_url(url)
+                    if parsed_url.drivername == backend:
+                        url = parsed_url.set(drivername=f"{backend}+pymysql")
             else:
                 raise ConfigurationError("Unsupported database connection configuration mode.")
             pool_pre_ping = pool_pre_ping_setting.value if pool_pre_ping_setting else True
@@ -157,7 +161,7 @@ class ConfigurationService:
 
         if backend != "access" and not username.strip():
             raise ConfigurationError("Database username is required.")
-        if backend != "access" and not password:
+        if backend not in {"access", "mysql", "mariadb"} and not password:
             raise ConfigurationError(
                 "A database password is required and must be saved in the OS credential manager."
             )
@@ -243,8 +247,8 @@ class ConfigurationService:
 
         drivername = {
             "postgresql": "postgresql+psycopg",
-            "mysql": "mysql",
-            "mariadb": "mariadb",
+            "mysql": "mysql+pymysql",
+            "mariadb": "mariadb+pymysql",
             "sqlserver": "mssql+pyodbc",
         }.get(backend)
         if drivername is None:
