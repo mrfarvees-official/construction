@@ -57,20 +57,30 @@ def test_duplicate_registration_and_invalid_login_are_rejected(authentication_se
     assert [entry["outcome"] for entry in controller.list("audit_logs")].count("failure") == 2
 
 
-def test_successful_login_opens_dashboard(qtbot):
-    from src.services.auth_service import AuthenticatedUser
-    from src.ui.auth_window import AuthWindow
+def test_successful_login_opens_dashboard(qtbot, authentication_service, tmp_path):
+    from src.infrastructure.database.local.base import LocalBase
+    from src.infrastructure.database.local.connection import LocalDatabase
+    from src.services.configuration_service import ConfigurationService
+    from src.ui.features.auth.auth_window import AuthWindow
 
-    class SuccessfulAuthenticationService:
-        def login(self, email: str, password: str) -> AuthenticatedUser:
-            return AuthenticatedUser(1, email, "Riley Example")
+    service, _ = authentication_service
+    service.register("riley@example.com", "Riley Example", PASSWORD)
 
-    window = AuthWindow(SuccessfulAuthenticationService())
+    local_database = LocalDatabase(tmp_path / "local-settings.db")
+    local_database.initialize()
+    LocalBase.metadata.create_all(local_database.engine)
+    configuration_service = ConfigurationService(local_database)
+    window = AuthWindow(service, configuration_service)
     qtbot.addWidget(window)
-    window.login_email.setText("riley@example.com")
-    window.login_password.setText(PASSWORD)
+    try:
+        window.login_email.setText("riley@example.com")
+        window.login_password.setText(PASSWORD)
 
-    window._login()
+        window._login()
 
-    assert window.pages.currentWidget() is window.dashboard_page
-    assert window.dashboard_welcome.text() == "Welcome, Riley Example"
+        assert window.dashboard is not None
+        assert window.dashboard.page_stack.currentWidget() is window.dashboard.pages["Dashboard"]
+        assert window.pages.currentWidget() is window.dashboard
+        assert window.dashboard.user.full_name == "Riley Example"
+    finally:
+        local_database.dispose()

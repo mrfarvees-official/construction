@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from src.core.bootstrap import ApplicationBootstrap
 from src.services.auth_service import AuthenticationService
-from src.ui.auth_window import AuthWindow
+from src.ui.features.auth.auth_window import AuthWindow
 
 
 def _startup_error_window(error: Exception, details: str) -> QMainWindow:
@@ -36,10 +36,15 @@ def _startup_error_window(error: Exception, details: str) -> QMainWindow:
 def main() -> int:
     app = QApplication([])
     bootstrap = ApplicationBootstrap()
+    start_maximized = False
     try:
         bootstrap.initialize()
         data_controller = bootstrap.initialize_business_database()
-        window = AuthWindow(AuthenticationService(data_controller))
+        start_maximized = bootstrap.configuration_service.get_setting("ui.start_maximized") is True
+        window = AuthWindow(
+            AuthenticationService(data_controller),
+            bootstrap.configuration_service,
+        )
     except Exception as exc:
         details = traceback.format_exc()
         print("Construction startup failed:", flush=True)
@@ -47,7 +52,10 @@ def main() -> int:
         window = _startup_error_window(exc, details)
 
     app.aboutToQuit.connect(bootstrap.shutdown)
-    window.show()
+    if start_maximized:
+        window.showMaximized()
+    else:
+        window.show()
     return app.exec()
 
 

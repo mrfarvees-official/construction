@@ -41,7 +41,8 @@ class SqlAlchemyProvider:
     """SQL provider; works with SQLAlchemy-supported local or remote engines."""
 
     def __init__(self, url: str, **engine_options: Any) -> None:
-        self.engine: Engine = create_engine(url, pool_pre_ping=True, **engine_options)
+        engine_options.setdefault("pool_pre_ping", True)
+        self.engine: Engine = create_engine(url, **engine_options)
         self.sessions = sessionmaker(self.engine, expire_on_commit=False)
 
     def check_connection(self) -> bool:
@@ -83,7 +84,10 @@ class SqlAlchemyProvider:
         if unknown:
             raise ValueError(f"Unknown columns: {', '.join(sorted(unknown))}")
         with self.sessions.begin() as session:
-            result = session.execute(insert(table).values(**dict(values)))
+            result = cast(
+                CursorResult[Any],
+                session.execute(insert(table).values(**dict(values))),
+            )
             primary_key = result.inserted_primary_key
         if "id" in table.c and primary_key:
             return self.get(resource, primary_key[0]) or dict(values)

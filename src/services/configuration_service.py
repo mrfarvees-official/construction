@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from src.core.exceptions import ConfigurationError
@@ -75,11 +76,30 @@ class ConfigurationService:
 
             backend_setting = repository.get_setting("database.backend")
             url_setting = repository.get_setting("database.url")
+            pool_pre_ping_setting = repository.get_setting("database.pool_pre_ping")
+            pool_recycle_setting = repository.get_setting("database.pool_recycle_seconds")
             backend = backend_setting.value if backend_setting else "sqlite"
             url = url_setting.value if url_setting else "sqlite:///business.db"
+            pool_pre_ping = pool_pre_ping_setting.value if pool_pre_ping_setting else True
+            pool_recycle = pool_recycle_setting.value if pool_recycle_setting else 1800
             if not isinstance(backend, str) or not isinstance(url, str):
                 raise ConfigurationError("Database backend and URL settings must be strings.")
-            return ConnectionSpec(backend=backend, options={"url": url})
+            if not isinstance(pool_pre_ping, bool):
+                raise ConfigurationError("Database pool pre-ping setting must be a boolean.")
+            if (
+                not isinstance(pool_recycle, int)
+                or isinstance(pool_recycle, bool)
+                or pool_recycle < -1
+            ):
+                raise ConfigurationError("Database pool recycle setting must be -1 or greater.")
+            return ConnectionSpec(
+                backend=backend,
+                options={
+                    "url": url,
+                    "pool_pre_ping": pool_pre_ping,
+                    "pool_recycle": pool_recycle,
+                },
+            )
 
     def configure_mode(
         self,
@@ -288,6 +308,13 @@ class ConfigurationService:
         with self.database.session() as session:
             repository = LocalConfigurationRepository(session)
             repository.set_setting(key, value, description)
+
+    def set_settings(self, settings: Mapping[str, object]) -> None:
+        """Save a related group of settings in one local database transaction."""
+        with self.database.session() as session:
+            repository = LocalConfigurationRepository(session)
+            for key, value in settings.items():
+                repository.set_setting(key, value)
 
     def backfill_settings(
         self,

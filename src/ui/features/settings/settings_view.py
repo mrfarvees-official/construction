@@ -1,0 +1,513 @@
+"""Settings scope selector and grouped local settings forms."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Mapping
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError, SQLAlchemyError
+
+from src.core.exceptions import ConfigurationError
+from src.core.operating_mode import OperatingMode
+from src.services.audit_log_service import AuditLoggingError, AuditLogService
+from src.services.configuration_service import ConfigurationService
+
+logger = logging.getLogger(__name__)
+
+_DATABASE_BACKENDS = (
+    ("SQLite", "sqlite"),
+    ("PostgreSQL", "postgresql"),
+    ("MySQL", "mysql"),
+    ("MariaDB", "mariadb"),
+    ("SQL Server", "sqlserver"),
+    ("Microsoft Access", "access"),
+)
+
+
+class SettingsView(QWidget):
+    """Local/cloud settings tabs; selecting a tab does not change app mode."""
+
+    def __init__(
+        self,
+        configuration_service: ConfigurationService,
+        audit_log: AuditLogService,
+    ) -> None:
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(32, 30, 32, 32)
+        layout.setSpacing(18)
+
+        title = QLabel("Settings")
+        title.setStyleSheet("color: #172B4D; font-size: 25px; font-weight: 700;")
+        subtitle = QLabel("Manage preferences and connection settings for this workspace.")
+        subtitle.setStyleSheet("color: #667085; font-size: 13px;")
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+
+        self.scope_tabs = QTabWidget()
+        self.scope_tabs.setDocumentMode(True)
+        self.scope_tabs.setStyleSheet(_tab_style())
+        self.local_settings = LocalSettingsView(configuration_service, audit_log)
+        self.cloud_settings = _CloudSettingsView()
+        self.scope_tabs.addTab(self.local_settings, "Local")
+        self.scope_tabs.addTab(self.cloud_settings, "Cloud")
+        layout.addWidget(self.scope_tabs, 1)
+
+        mode = configuration_service.get_application_configuration().mode
+        if mode in {OperatingMode.CLIENT, OperatingMode.CLOUD}:
+            self.scope_tabs.setCurrentWidget(self.cloud_settings)
+
+
+class LocalSettingsView(QWidget):
+    """Horizontally-tabbed groups of locally stored application settings."""
+
+    def __init__(
+        self,
+        configuration_service: ConfigurationService,
+        audit_log: AuditLogService,
+    ) -> None:
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.setStyleSheet(_tab_style())
+        self.general_tab = _GeneralSettings(configuration_service, audit_log)
+        self.database_tab = _DatabaseSettings(configuration_service, audit_log)
+        self.host_tab = _HostSettings(configuration_service, audit_log)
+        self.client_tab = _ClientSettings(configuration_service, audit_log)
+        self.tabs.addTab(self.general_tab, "General")
+        self.tabs.addTab(self.database_tab, "Database")
+        self.tabs.addTab(self.host_tab, "Host")
+        self.tabs.addTab(self.client_tab, "Client")
+        layout.addWidget(self.tabs)
+
+
+class _SettingsForm(QWidget):
+    def __init__(
+        self,
+        configuration_service: ConfigurationService,
+        audit_log: AuditLogService,
+        section_name: str,
+    ) -> None:
+        super().__init__()
+        self.configuration_service = configuration_service
+        self.audit_log = audit_log
+        self.section_name = section_name
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 16, 0, 0)
+        outer.setSpacing(14)
+
+        self.card = QFrame()
+        self.card.setObjectName("settingsCard")
+        self.card.setStyleSheet(
+            "QFrame#settingsCard { background: #FFFFFF; "
+            "border: 1px solid #EAECF0; border-radius: 8px; }"
+        )
+        self.card_layout = QVBoxLayout(self.card)
+        self.card_layout.setContentsMargins(24, 22, 24, 22)
+        self.card_layout.setSpacing(18)
+        outer.addWidget(self.card)
+
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setStyleSheet("color: #667085;")
+        outer.addWidget(self.status)
+        outer.addStretch(1)
+
+    def add_heading(self, title: str, description: str) -> None:
+        heading = QLabel(title)
+        heading.setStyleSheet("color: #344054; font-size: 16px; font-weight: 600;")
+        note = QLabel(description)
+        note.setStyleSheet("color: #667085; font-size: 12px;")
+        note.setWordWrap(True)
+        self.card_layout.addWidget(heading)
+        self.card_layout.addWidget(note)
+
+    def add_form(self) -> QFormLayout:
+        form = QFormLayout()
+        form.setHorizontalSpacing(28)
+        form.setVerticalSpacing(16)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.card_layout.addLayout(form)
+        return form
+
+    def add_save_button(self, callback: Callable[[], None]) -> None:
+        row = QHBoxLayout()
+        row.addStretch(1)
+        button = QPushButton("Save changes")
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setStyleSheet(
+            "QPushButton { color: #FFFFFF; background: #175CD3; border: 0; "
+            "border-radius: 6px; padding: 10px 18px; font-weight: 600; }"
+            "QPushButton:hover { background: #1849A9; }"
+        )
+        button.clicked.connect(callback)
+        row.addWidget(button)
+        self.card_layout.addLayout(row)
+
+    def setting(self, key: str, default: object) -> object:
+        value = self.configuration_service.get_setting(key)
+        return default if value is None else value
+
+    def save(
+        self,
+        record_id: str,
+        before: Mapping[str, object],
+        after: Mapping[str, object],
+        operation: Callable[[], None],
+    ) -> None:
+        try:
+            with self.audit_log.track(
+                resource="settings",
+                action="update",
+                record_id=record_id,
+                before=dict(before),
+            ) as event:
+                operation()
+                event.after = dict(after)
+        except AuditLoggingError as exc:
+            self.status.setText(f"Settings changed, but audit logging failed: {exc}")
+            self.status.setStyleSheet("color: #B42318;")
+        except ConfigurationError as exc:
+            self.status.setText(str(exc))
+            self.status.setStyleSheet("color: #B42318;")
+        except SQLAlchemyError:
+            logger.exception("Could not save the %s settings.", self.section_name)
+            self.status.setText(
+                "Settings could not be saved. Check the local and business databases."
+            )
+            self.status.setStyleSheet("color: #B42318;")
+        else:
+            self.status.setText("Settings saved.")
+            self.status.setStyleSheet("color: #067647;")
+
+
+class _GeneralSettings(_SettingsForm):
+    def __init__(
+        self,
+        configuration_service: ConfigurationService,
+        audit_log: AuditLogService,
+    ) -> None:
+        super().__init__(configuration_service, audit_log, "general")
+        self.add_heading(
+            "General preferences",
+            "Control the appearance and behavior of the application.",
+        )
+        form = self.add_form()
+
+        self.theme = QComboBox()
+        self.theme.addItem("System default", "system")
+        self.theme.addItem("Light", "light")
+        self.theme.addItem("Dark", "dark")
+        self.language = QComboBox()
+        self.language.addItem("English", "en")
+        self.start_maximized = QCheckBox("Open the application maximized")
+        self.confirm_destructive = QCheckBox("Confirm destructive actions")
+        form.addRow("Theme", self.theme)
+        form.addRow("Language", self.language)
+        form.addRow("", self.start_maximized)
+        form.addRow("", self.confirm_destructive)
+
+        _set_combo_value(self.theme, self.setting("ui.theme", "system"))
+        _set_combo_value(self.language, self.setting("ui.language", "en"))
+        self.start_maximized.setChecked(bool(self.setting("ui.start_maximized", False)))
+        self.confirm_destructive.setChecked(
+            bool(self.setting("ui.confirm_destructive_actions", True))
+        )
+        self.add_save_button(self._save)
+
+    def _save(self) -> None:
+        values = {
+            "ui.theme": self.theme.currentData(),
+            "ui.language": self.language.currentData(),
+            "ui.start_maximized": self.start_maximized.isChecked(),
+            "ui.confirm_destructive_actions": self.confirm_destructive.isChecked(),
+        }
+        before = {
+            key: self.setting(key, default)
+            for key, default in {
+                "ui.theme": "system",
+                "ui.language": "en",
+                "ui.start_maximized": False,
+                "ui.confirm_destructive_actions": True,
+            }.items()
+        }
+        self.save(
+            "general",
+            before,
+            values,
+            lambda: self.configuration_service.set_settings(values),
+        )
+
+
+class _DatabaseSettings(_SettingsForm):
+    def __init__(
+        self,
+        configuration_service: ConfigurationService,
+        audit_log: AuditLogService,
+    ) -> None:
+        super().__init__(configuration_service, audit_log, "database")
+        self.add_heading(
+            "Business database",
+            "Choose the database used for projects and user accounts. Connection changes take "
+            "effect after restarting the application.",
+        )
+        form = self.add_form()
+
+        self.backend = QComboBox()
+        for label, key in _DATABASE_BACKENDS:
+            self.backend.addItem(label, key)
+        current_backend = self.configuration_service.get_setting("database.backend") or "sqlite"
+        _set_combo_value(self.backend, current_backend)
+
+        self.url = QLineEdit()
+        self.url.setEchoMode(QLineEdit.EchoMode.Password)
+        self.url.setPlaceholderText("sqlite:///business.db")
+        current_url = self.configuration_service.get_setting("database.url")
+        if isinstance(current_url, str):
+            self.url.setText(current_url)
+        self.reveal_url = QCheckBox("Show URL")
+        self.reveal_url.toggled.connect(self._toggle_url_visibility)
+        url_field = QVBoxLayout()
+        url_field.addWidget(self.url)
+        url_field.addWidget(self.reveal_url)
+
+        self.pool_pre_ping = QCheckBox("Check connections before use")
+        self.pool_recycle = QSpinBox()
+        self.pool_recycle.setRange(-1, 86400)
+        self.pool_recycle.setSuffix(" seconds")
+        form.addRow("Database type", self.backend)
+        form.addRow("Connection URL", url_field)
+        form.addRow("", self.pool_pre_ping)
+        form.addRow("Connection recycle", self.pool_recycle)
+
+        pre_ping = self.configuration_service.get_setting("database.pool_pre_ping")
+        self.pool_pre_ping.setChecked(pre_ping if isinstance(pre_ping, bool) else True)
+        recycle = self.configuration_service.get_setting("database.pool_recycle_seconds")
+        self.pool_recycle.setValue(recycle if isinstance(recycle, int) else 1800)
+        self.add_save_button(self._save)
+
+    def _toggle_url_visibility(self, visible: bool) -> None:
+        self.url.setEchoMode(QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password)
+
+    def _save(self) -> None:
+        backend = self.backend.currentData()
+        url = self.url.text().strip()
+        if not isinstance(backend, str) or not url:
+            self.status.setText("Select a database type and enter its connection URL.")
+            self.status.setStyleSheet("color: #B42318;")
+            return
+        try:
+            url_backend = make_url(url).get_backend_name()
+        except ArgumentError:
+            self.status.setText("Enter a valid SQLAlchemy connection URL.")
+            self.status.setStyleSheet("color: #B42318;")
+            return
+
+        expected_backend = {"sqlserver": "mssql"}.get(backend, backend)
+        if url_backend != expected_backend:
+            self.status.setText(
+                f"The URL uses the {url_backend} dialect, but {backend} is selected."
+            )
+            self.status.setStyleSheet("color: #B42318;")
+            return
+
+        values = {
+            "database.backend": backend,
+            "database.url": url,
+            "database.pool_pre_ping": self.pool_pre_ping.isChecked(),
+            "database.pool_recycle_seconds": self.pool_recycle.value(),
+        }
+        before_url = self.configuration_service.get_setting("database.url")
+        before = {
+            "backend": self.configuration_service.get_setting("database.backend") or "sqlite",
+            "url_configured": bool(before_url),
+            "pool_pre_ping": self.configuration_service.get_setting("database.pool_pre_ping"),
+            "pool_recycle_seconds": self.configuration_service.get_setting(
+                "database.pool_recycle_seconds"
+            ),
+        }
+        after = {
+            "backend": values["database.backend"],
+            "url_configured": bool(values["database.url"]),
+            "pool_pre_ping": values["database.pool_pre_ping"],
+            "pool_recycle_seconds": values["database.pool_recycle_seconds"],
+        }
+        self.save(
+            "database",
+            before,
+            after,
+            lambda: self.configuration_service.set_settings(values),
+        )
+
+
+class _HostSettings(_SettingsForm):
+    def __init__(
+        self,
+        configuration_service: ConfigurationService,
+        audit_log: AuditLogService,
+    ) -> None:
+        super().__init__(configuration_service, audit_log, "host")
+        self.add_heading("Host service", "Configure the local service that shares project data.")
+        form = self.add_form()
+
+        current = configuration_service.get_host_settings()
+        self.bind_host = QLineEdit(str(current["bind_host"]))
+        self.port = QSpinBox()
+        self.port.setRange(1, 65535)
+        self.port.setValue(_as_int(current["port"], 8765))
+        self.auto_start = QCheckBox("Start with the application")
+        self.discovery = QCheckBox("Advertise this host for network discovery")
+        self.service_name = QLineEdit(str(current["service_name"]))
+        self.auto_start.setChecked(bool(current["auto_start"]))
+        self.discovery.setChecked(bool(current["discovery_enabled"]))
+        form.addRow("Bind address", self.bind_host)
+        form.addRow("Port", self.port)
+        form.addRow("", self.auto_start)
+        form.addRow("", self.discovery)
+        form.addRow("Service name", self.service_name)
+        self.add_save_button(self._save)
+
+    def _save(self) -> None:
+        before = self.configuration_service.get_host_settings()
+        after = {
+            "bind_host": self.bind_host.text().strip(),
+            "port": self.port.value(),
+            "auto_start": self.auto_start.isChecked(),
+            "discovery_enabled": self.discovery.isChecked(),
+            "service_name": self.service_name.text().strip(),
+        }
+        self.save(
+            "host",
+            before,
+            after,
+            lambda: self.configuration_service.save_host_settings(**after),
+        )
+
+
+class _ClientSettings(_SettingsForm):
+    def __init__(
+        self,
+        configuration_service: ConfigurationService,
+        audit_log: AuditLogService,
+    ) -> None:
+        super().__init__(configuration_service, audit_log, "client")
+        self.add_heading(
+            "Client connection",
+            "Configure reconnection behavior for host connections.",
+        )
+        form = self.add_form()
+
+        current = configuration_service.get_client_settings()
+        self.auto_reconnect = QCheckBox("Reconnect automatically")
+        self.discovery = QCheckBox("Discover hosts on the local network")
+        self.timeout = QSpinBox()
+        self.timeout.setRange(1, 3600)
+        self.timeout.setSuffix(" seconds")
+        self.reconnect_interval = QSpinBox()
+        self.reconnect_interval.setRange(1, 3600)
+        self.reconnect_interval.setSuffix(" seconds")
+        self.auto_reconnect.setChecked(bool(current["auto_reconnect"]))
+        self.discovery.setChecked(bool(current["discovery_enabled"]))
+        self.timeout.setValue(_as_int(current["connection_timeout"], 10))
+        self.reconnect_interval.setValue(_as_int(current["reconnect_interval"], 5))
+        form.addRow("", self.auto_reconnect)
+        form.addRow("", self.discovery)
+        form.addRow("Connection timeout", self.timeout)
+        form.addRow("Reconnect interval", self.reconnect_interval)
+        self.add_save_button(self._save)
+
+    def _save(self) -> None:
+        before = self.configuration_service.get_client_settings()
+        after = {
+            "auto_reconnect": self.auto_reconnect.isChecked(),
+            "discovery_enabled": self.discovery.isChecked(),
+            "connection_timeout": self.timeout.value(),
+            "reconnect_interval": self.reconnect_interval.value(),
+        }
+        self.save(
+            "client",
+            before,
+            after,
+            lambda: self.configuration_service.save_client_settings(**after),
+        )
+
+
+class _CloudSettingsView(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 18, 0, 0)
+        panel = QFrame()
+        panel.setStyleSheet(
+            "QFrame { background: #FFFFFF; border: 1px solid #EAECF0; border-radius: 8px; }"
+        )
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(32, 40, 32, 40)
+        panel_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title = QLabel("Cloud settings")
+        title.setStyleSheet("color: #344054; font-size: 17px; font-weight: 600;")
+        note = QLabel("Cloud settings will be available in a future update.")
+        note.setStyleSheet("color: #667085;")
+        panel_layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
+        panel_layout.addWidget(note, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(panel, 1)
+
+
+def _tab_style() -> str:
+    return """
+    QTabWidget::pane {
+        background: transparent;
+        border: 0;
+        top: -1px;
+    }
+    QTabBar::tab {
+        background: transparent;
+        color: #667085;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        padding: 11px 16px;
+        margin-right: 8px;
+        font-size: 12px;
+        font-weight: 600;
+    }
+    QTabBar::tab:selected {
+        color: #175CD3;
+        border-bottom: 2px solid #175CD3;
+    }
+    QTabBar::tab:hover:!selected {
+        color: #344054;
+        background: #F2F4F7;
+    }
+    """
+
+
+def _set_combo_value(combo: QComboBox, value: object) -> None:
+    index = combo.findData(value)
+    if index < 0:
+        combo.addItem(f"Current ({value})", value)
+        index = combo.count() - 1
+    combo.setCurrentIndex(index)
+
+
+def _as_int(value: object, default: int) -> int:
+    return value if isinstance(value, int) else default

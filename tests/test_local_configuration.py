@@ -1,6 +1,4 @@
-
 import pytest
-
 from src.core.exceptions import ConfigurationError
 from src.core.operating_mode import OperatingMode
 from src.infrastructure.database.local.base import LocalBase
@@ -90,6 +88,37 @@ def test_save_and_read_application_setting(configuration_service):
     )
 
     assert configuration_service.get_setting("ui.theme") == "dark"
+
+
+def test_set_settings_saves_a_group_in_one_operation(configuration_service):
+    configuration_service.set_settings(
+        {
+            "ui.theme": "light",
+            "ui.language": "en",
+        }
+    )
+
+    assert configuration_service.get_setting("ui.theme") == "light"
+    assert configuration_service.get_setting("ui.language") == "en"
+
+
+def test_connection_spec_uses_database_pool_settings(configuration_service):
+    configuration_service.set_settings(
+        {
+            "database.backend": "sqlite",
+            "database.url": "sqlite:///business.db",
+            "database.pool_pre_ping": False,
+            "database.pool_recycle_seconds": 240,
+        }
+    )
+
+    spec = configuration_service.get_connection_spec()
+
+    assert spec.options == {
+        "url": "sqlite:///business.db",
+        "pool_pre_ping": False,
+        "pool_recycle": 240,
+    }
 
 
 def test_host_settings(configuration_service):

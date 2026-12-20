@@ -2,8 +2,10 @@
 
 Construction is a Python desktop application built with PySide6. It provides
 account sign-up and sign-in against the configured SQL business database, then
-opens a simple dashboard. Startup applies local and business Alembic migrations
-and backfills the starter settings in `src/core/local_settings.py`.
+opens a dashboard with Dashboard, Projects, Work Orders, Schedule, Team, and
+Reports navigation. Settings is pinned to the sidebar footer. Startup applies
+local and business Alembic migrations and backfills the starter settings in
+`src/core/local_settings.py`.
 
 ## Requirements
 
@@ -68,6 +70,11 @@ configuration database. User accounts are stored in the business database.
 Passwords are hashed with Argon2 and are never stored as plaintext. Keep
 database passwords in the operating system keyring through `CredentialService`,
 not in `local_settings.py`.
+
+The Settings view separates Local and Cloud settings scopes without changing
+the app's configured operating mode. Local settings are grouped under General,
+Database, Host, and Client tabs. Cloud settings currently show an empty state
+until cloud configuration is implemented.
 
 ## Database migrations
 

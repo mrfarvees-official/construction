@@ -1,4 +1,4 @@
-"""Sign-up, sign-in, and dashboard windows."""
+"""Sign-up and sign-in views."""
 
 from __future__ import annotations
 
@@ -23,29 +23,40 @@ from src.services.auth_service import (
     AuthenticationError,
     AuthenticationService,
 )
+from src.services.configuration_service import ConfigurationService
+from src.ui.features.dashboard.dashboard_view import DashboardView
 
 logger = logging.getLogger(__name__)
 
 
 class AuthWindow(QMainWindow):
-    """Simple account flow that opens the dashboard after a successful login."""
+    """Authenticate users before showing the application shell."""
 
-    def __init__(self, authentication_service: AuthenticationService) -> None:
+    def __init__(
+        self,
+        authentication_service: AuthenticationService,
+        configuration_service: ConfigurationService,
+    ) -> None:
         super().__init__()
         self.authentication_service = authentication_service
+        self.configuration_service = configuration_service
+        self.dashboard: DashboardView | None = None
         self.setWindowTitle("Construction")
-        self.resize(480, 420)
+        self.resize(480, 440)
 
         self.pages = QStackedWidget()
         self.setCentralWidget(self.pages)
+        self.auth_pages = QStackedWidget()
         self._create_login_page()
         self._create_signup_page()
-        self._create_dashboard_page()
-        self.pages.setCurrentWidget(self.login_page)
+        self.auth_pages.setCurrentWidget(self.login_page)
+        self.pages.addWidget(self.auth_pages)
+        self.pages.setCurrentWidget(self.auth_pages)
 
     def _create_login_page(self) -> None:
         self.login_page = QWidget()
         layout = QVBoxLayout(self.login_page)
+        layout.setContentsMargins(40, 36, 40, 36)
         title = QLabel("Sign in")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
@@ -69,11 +80,13 @@ class AuthWindow(QMainWindow):
         signup_button = QPushButton("Create an account")
         signup_button.clicked.connect(self._show_signup)
         layout.addWidget(signup_button)
-        self.pages.addWidget(self.login_page)
+        layout.addStretch()
+        self.auth_pages.addWidget(self.login_page)
 
     def _create_signup_page(self) -> None:
         self.signup_page = QWidget()
         layout = QVBoxLayout(self.signup_page)
+        layout.setContentsMargins(40, 28, 40, 28)
         title = QLabel("Create an account")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
@@ -104,23 +117,8 @@ class AuthWindow(QMainWindow):
         login_button = QPushButton("Back to sign in")
         login_button.clicked.connect(self._show_login)
         layout.addWidget(login_button)
-        self.pages.addWidget(self.signup_page)
-
-    def _create_dashboard_page(self) -> None:
-        self.dashboard_page = QWidget()
-        layout = QVBoxLayout(self.dashboard_page)
-        self.dashboard_welcome = QLabel()
-        self.dashboard_welcome.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.dashboard_welcome)
-
-        message = QLabel("You are signed in to Construction.")
-        message.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(message)
-
-        logout_button = QPushButton("Sign out")
-        logout_button.clicked.connect(self._show_login)
-        layout.addWidget(logout_button)
-        self.pages.addWidget(self.dashboard_page)
+        layout.addStretch()
+        self.auth_pages.addWidget(self.signup_page)
 
     def _login(self) -> None:
         try:
@@ -167,16 +165,35 @@ class AuthWindow(QMainWindow):
             self.signup_password.clear()
             self.signup_confirmation.clear()
             self.login_message.setText("Account created. Sign in to continue.")
-            self.pages.setCurrentWidget(self.login_page)
+            self.auth_pages.setCurrentWidget(self.login_page)
 
     def _show_signup(self) -> None:
         self.signup_message.setText("Use a password with at least 12 characters.")
-        self.pages.setCurrentWidget(self.signup_page)
+        self.auth_pages.setCurrentWidget(self.signup_page)
 
     def _show_login(self) -> None:
         self.login_message.clear()
-        self.pages.setCurrentWidget(self.login_page)
+        self.auth_pages.setCurrentWidget(self.login_page)
 
     def _show_dashboard(self, user: AuthenticatedUser) -> None:
-        self.dashboard_welcome.setText(f"Welcome, {user.full_name}")
-        self.pages.setCurrentWidget(self.dashboard_page)
+        self.setMinimumSize(980, 650)
+        self.resize(1280, 800)
+        self.dashboard = DashboardView(
+            user,
+            self.configuration_service,
+            self.authentication_service.audit_log,
+        )
+        self.dashboard.logged_out.connect(self._show_authentication)
+        self.pages.addWidget(self.dashboard)
+        self.pages.setCurrentWidget(self.dashboard)
+
+    def _show_authentication(self) -> None:
+        if self.dashboard is not None:
+            self.pages.removeWidget(self.dashboard)
+            self.dashboard.deleteLater()
+            self.dashboard = None
+        self.login_password.clear()
+        self.login_message.clear()
+        self.setMinimumSize(0, 0)
+        self.resize(480, 440)
+        self.pages.setCurrentWidget(self.auth_pages)

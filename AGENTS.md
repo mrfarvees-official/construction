@@ -67,3 +67,17 @@
 
 - Do not add co-author attribution or `Co-authored-by` trailers to commit
   messages.
+
+## Desktop UI
+
+- Organize UI code by feature under `src/ui/features/<feature>/`. Keep each
+  feature's views and supporting UI components together; put reusable UI
+  components used by multiple features under `src/ui/shared/`.
+- The signed-in shell uses a fixed 240-260 px sidebar and a central panel that
+  switches views when navigation items are selected. Keep Settings pinned to
+  the bottom of the sidebar.
+- Settings' Local/Cloud selector changes only the visible settings scope; it
+  must not change the app's configured operating mode. Show one scope at a
+  time. Keep Cloud settings as an explicit empty state until implemented.
+- Group Local settings into horizontally tabbed sections. Prefer clean,
+  space-efficient white panels, clear labels, and consistent spacing.
