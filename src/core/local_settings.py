@@ -1,11 +1,19 @@
 """Default local settings, backfilled into SQLite at application startup.
 
-Edit this mapping to add or change starter values. Existing values in the
-database are changed only when the corresponding value here differs.
+Edit this mapping to add or change starter values. Existing user-configured
+values are preserved; descriptions are refreshed when they change.
 """
 
 LOCAL_SETTINGS: dict[str, tuple[object, str | None]] = {
     "ui.theme": ("system", "Application color theme"),
+    "ui.font.family": ("Segoe UI", "Application font family"),
+    "ui.font.size": (10, "Application font size in points"),
+    "ui.colors.accent": ("#175CD3", "Application accent color"),
+    "ui.colors.background": ("#F7F9FC", "Application page background color"),
+    "ui.colors.surface": ("#FFFFFF", "Application panel background color"),
+    "ui.colors.text": ("#172B4D", "Application primary text color"),
+    "ui.colors.muted_text": ("#667085", "Application secondary text color"),
+    "ui.colors.border": ("#EAECF0", "Application border color"),
     "ui.language": ("en", "Application language"),
     "ui.start_maximized": (False, "Open the application maximized"),
     "ui.confirm_destructive_actions": (True, "Confirm destructive actions"),

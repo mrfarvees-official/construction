@@ -18,6 +18,7 @@ from src.services.audit_log_service import AuditLogService
 from src.services.auth_service import AuthenticatedUser
 from src.services.configuration_service import ConfigurationService
 from src.ui.features.settings.settings_view import SettingsView
+from src.ui.shared.theme_manager import ThemeManager
 
 SIDEBAR_WIDTH = 248
 _NAVIGATION = (
@@ -40,9 +41,13 @@ class DashboardView(QWidget):
         user: AuthenticatedUser,
         configuration_service: ConfigurationService,
         audit_log: AuditLogService,
+        theme_manager: ThemeManager | None = None,
     ) -> None:
         super().__init__()
         self.user = user
+        self.theme_manager = theme_manager or ThemeManager(configuration_service)
+        if theme_manager is None:
+            self.theme_manager.apply_saved()
         self.pages: dict[str, QWidget] = {}
         self.navigation_buttons: dict[str, QPushButton] = {}
 
@@ -53,7 +58,6 @@ class DashboardView(QWidget):
 
         self.page_stack = QStackedWidget()
         self.page_stack.setObjectName("contentPanel")
-        self.page_stack.setStyleSheet("#contentPanel { background: #F7F9FC; }")
         root.addWidget(self.page_stack, 1)
 
         self._add_page("Dashboard", _OverviewPage(user.full_name))
@@ -61,7 +65,7 @@ class DashboardView(QWidget):
             self._add_page(name, _PlaceholderPage(name, description))
         self._add_page(
             "Settings",
-            SettingsView(configuration_service, audit_log),
+            SettingsView(configuration_service, audit_log, self.theme_manager),
         )
         self._show_page("Dashboard")
 
@@ -71,71 +75,25 @@ class DashboardView(QWidget):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(SIDEBAR_WIDTH)
-        sidebar.setStyleSheet(
-            """
-            QFrame#sidebar {
-                background: #FFFFFF;
-                border-right: 1px solid #E5EAF1;
-            }
-            QLabel#brand {
-                color: #172B4D;
-                font-size: 17px;
-                font-weight: 700;
-                letter-spacing: 1px;
-            }
-            QLabel#brandSubtitle {
-                color: #7A8699;
-                font-size: 10px;
-                font-weight: 600;
-                letter-spacing: 1px;
-            }
-            QLabel#sectionLabel {
-                color: #7A8699;
-                font-size: 10px;
-                font-weight: 700;
-                letter-spacing: 1px;
-                padding: 18px 12px 6px;
-            }
-            QPushButton {
-                border: 0;
-                border-radius: 6px;
-                color: #475467;
-                background: transparent;
-                font-size: 13px;
-                font-weight: 500;
-                padding: 11px 12px;
-                text-align: left;
-            }
-            QPushButton:hover {
-                color: #172B4D;
-                background: #F2F4F7;
-            }
-            QPushButton[active="true"] {
-                color: #155EEF;
-                background: #EFF4FF;
-                font-weight: 600;
-            }
-            QPushButton#sidebarSecondary {
-                color: #667085;
-            }
-            """
-        )
-
         layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(16, 22, 16, 16)
         layout.setSpacing(4)
         brand = QLabel("CONSTRUCTION")
         brand.setObjectName("brand")
+        brand.setStyleSheet("font-size: 17px; font-weight: 700; letter-spacing: 1px;")
         subtitle = QLabel("PROJECT MANAGEMENT")
         subtitle.setObjectName("brandSubtitle")
+        subtitle.setStyleSheet("font-size: 10px; font-weight: 600; letter-spacing: 1px;")
         layout.addWidget(brand)
         layout.addWidget(subtitle)
 
         section = QLabel("WORKSPACE")
         section.setObjectName("sectionLabel")
+        section.setStyleSheet("font-size: 10px; font-weight: 700; padding: 18px 12px 6px;")
         layout.addWidget(section)
         for name, _ in _NAVIGATION:
             button = QPushButton(name)
+            button.setObjectName("sidebarNav")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(self._on_navigation_clicked)
             self.navigation_buttons[name] = button
@@ -144,23 +102,24 @@ class DashboardView(QWidget):
         layout.addStretch(1)
         separator = QFrame()
         separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setStyleSheet("color: #EAECF0;")
         layout.addWidget(separator)
 
         settings_button = QPushButton("Settings")
+        settings_button.setObjectName("sidebarNav")
         settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         settings_button.clicked.connect(self._on_navigation_clicked)
         self.navigation_buttons["Settings"] = settings_button
         layout.addWidget(settings_button)
 
         profile = QFrame()
-        profile.setStyleSheet("QFrame { background: #F8FAFC; border-radius: 8px; }")
+        profile.setObjectName("profileCard")
         profile_layout = QVBoxLayout(profile)
         profile_layout.setContentsMargins(10, 10, 10, 10)
         name = QLabel(self.user.full_name)
-        name.setStyleSheet("color: #344054; font-weight: 600;")
+        name.setStyleSheet("font-weight: 600;")
         email = QLabel(self.user.email)
-        email.setStyleSheet("color: #667085; font-size: 11px;")
+        email.setObjectName("mutedText")
+        email.setStyleSheet("font-size: 11px;")
         email.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         profile_layout.addWidget(name)
         profile_layout.addWidget(email)
@@ -199,9 +158,11 @@ class _OverviewPage(QWidget):
         layout.setSpacing(22)
 
         heading = QLabel("Dashboard")
-        heading.setStyleSheet("color: #172B4D; font-size: 25px; font-weight: 700;")
+        heading.setObjectName("heading")
+        heading.setStyleSheet("font-size: 25px; font-weight: 700;")
         subtitle = QLabel(f"Welcome back, {user_name}. Here is your project summary.")
-        subtitle.setStyleSheet("color: #667085; font-size: 13px;")
+        subtitle.setObjectName("mutedText")
+        subtitle.setStyleSheet("font-size: 13px;")
         layout.addWidget(heading)
         layout.addWidget(subtitle)
 
@@ -220,15 +181,14 @@ class _OverviewPage(QWidget):
         layout.addLayout(metrics)
 
         activity = QFrame()
-        activity.setStyleSheet(
-            "QFrame { background: #FFFFFF; border: 1px solid #EAECF0; border-radius: 8px; }"
-        )
+        activity.setObjectName("activityCard")
         activity_layout = QVBoxLayout(activity)
         activity_layout.setContentsMargins(20, 18, 20, 20)
         activity_title = QLabel("Recent activity")
-        activity_title.setStyleSheet("color: #344054; font-size: 15px; font-weight: 600;")
+        activity_title.setStyleSheet("font-size: 15px; font-weight: 600;")
         activity_empty = QLabel("Activity will appear here as your team works on projects.")
-        activity_empty.setStyleSheet("color: #667085; padding-top: 20px;")
+        activity_empty.setObjectName("mutedText")
+        activity_empty.setStyleSheet("padding-top: 20px;")
         activity_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         activity_layout.addWidget(activity_title)
         activity_layout.addWidget(activity_empty, 1)
@@ -239,16 +199,15 @@ class _MetricCard(QFrame):
     def __init__(self, label: str, value: str) -> None:
         super().__init__()
         self.setMinimumHeight(112)
-        self.setStyleSheet(
-            "QFrame { background: #FFFFFF; border: 1px solid #EAECF0; border-radius: 8px; }"
-        )
+        self.setObjectName("metricCard")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 15, 16, 15)
         layout.setSpacing(12)
         caption = QLabel(label)
-        caption.setStyleSheet("color: #667085; font-size: 12px;")
+        caption.setObjectName("mutedText")
+        caption.setStyleSheet("font-size: 12px;")
         number = QLabel(value)
-        number.setStyleSheet("color: #172B4D; font-size: 24px; font-weight: 700;")
+        number.setStyleSheet("font-size: 24px; font-weight: 700;")
         layout.addWidget(caption)
         layout.addWidget(number)
 
@@ -261,23 +220,23 @@ class _PlaceholderPage(QWidget):
         layout.setSpacing(10)
 
         title = QLabel(title_text)
-        title.setStyleSheet("color: #172B4D; font-size: 25px; font-weight: 700;")
+        title.setObjectName("heading")
+        title.setStyleSheet("font-size: 25px; font-weight: 700;")
         subtitle = QLabel(description)
-        subtitle.setStyleSheet("color: #667085; font-size: 13px;")
+        subtitle.setObjectName("mutedText")
+        subtitle.setStyleSheet("font-size: 13px;")
         layout.addWidget(title)
         layout.addWidget(subtitle)
 
         empty_panel = QFrame()
-        empty_panel.setStyleSheet(
-            "QFrame { background: #FFFFFF; border: 1px solid #EAECF0; border-radius: 8px; }"
-        )
+        empty_panel.setObjectName("emptyPanel")
         empty_layout = QVBoxLayout(empty_panel)
         empty_layout.setContentsMargins(24, 24, 24, 24)
         empty_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         message = QLabel(f"{title_text} workspace")
-        message.setStyleSheet("color: #344054; font-size: 16px; font-weight: 600;")
+        message.setStyleSheet("font-size: 16px; font-weight: 600;")
         note = QLabel("This workspace will be available in a future update.")
-        note.setStyleSheet("color: #667085;")
+        note.setObjectName("mutedText")
         empty_layout.addWidget(message)
         empty_layout.addWidget(note)
         layout.addWidget(empty_panel, 1)

@@ -320,7 +320,7 @@ class ConfigurationService:
         self,
         settings: dict[str, tuple[object, str | None]],
     ) -> int:
-        """Backfill defaults without writing rows whose values already match."""
+        """Add missing defaults without replacing existing user-configured values."""
         with self.database.session() as session:
             repository = LocalConfigurationRepository(session)
             return repository.backfill_settings(settings)

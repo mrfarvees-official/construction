@@ -102,6 +102,21 @@ def test_set_settings_saves_a_group_in_one_operation(configuration_service):
     assert configuration_service.get_setting("ui.language") == "en"
 
 
+def test_backfill_preserves_user_values_and_adds_missing_defaults(configuration_service):
+    configuration_service.set_setting("ui.theme", "dark", "Old description")
+
+    changed = configuration_service.backfill_settings(
+        {
+            "ui.theme": ("system", "Application color theme"),
+            "ui.font.size": (10, "Application font size in points"),
+        }
+    )
+
+    assert changed == 2
+    assert configuration_service.get_setting("ui.theme") == "dark"
+    assert configuration_service.get_setting("ui.font.size") == 10
+
+
 def test_connection_spec_uses_database_pool_settings(configuration_service):
     configuration_service.set_settings(
         {

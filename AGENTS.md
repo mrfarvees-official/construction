@@ -81,3 +81,7 @@
   time. Keep Cloud settings as an explicit empty state until implemented.
 - Group Local settings into horizontally tabbed sections. Prefer clean,
   space-efficient white panels, clear labels, and consistent spacing.
+- Keep application-wide theme and palette behavior in the shared UI layer.
+  Settings' Appearance tab must apply saved theme and color values across all
+  existing and newly opened panels; avoid hard-coded foreground/background
+  colors in feature views.

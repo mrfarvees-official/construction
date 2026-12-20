@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 from alembic import command
 from alembic.config import Config
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtGui import QFont, QPalette
+from PySide6.QtWidgets import QApplication, QPushButton
 from src.core.operating_mode import OperatingMode
 from src.core.paths import AppPaths
 from src.infrastructure.database.local.base import LocalBase
@@ -72,7 +73,7 @@ def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
         assert [
             settings.local_settings.tabs.tabText(i)
             for i in range(settings.local_settings.tabs.count())
-        ] == ["General", "Database", "Host", "Client"]
+        ] == ["General", "Appearance", "Database", "Host", "Client"]
 
         settings.scope_tabs.setCurrentIndex(1)
         assert settings.scope_tabs.currentWidget() is settings.cloud_settings
@@ -82,16 +83,41 @@ def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
         settings.scope_tabs.setCurrentIndex(0)
         assert settings.scope_tabs.currentWidget() is settings.local_settings
 
-        general_settings = settings.local_settings.general_tab
-        general_settings.theme.setCurrentIndex(general_settings.theme.findData("light"))
+        appearance_settings = settings.local_settings.appearance_tab
+        appearance_settings.theme.setCurrentIndex(appearance_settings.theme.findData("light"))
+        appearance_settings.color_fields["accent"].setText("#336699")
+        appearance_settings.color_fields["background"].setText("#EEF2F6")
+        appearance_settings.font_size.setValue(12)
+        selected_font = appearance_settings.font_family.currentFont().family()
         save_button = next(
             button
-            for button in general_settings.findChildren(QPushButton)
+            for button in appearance_settings.findChildren(QPushButton)
             if button.text() == "Save changes"
         )
         save_button.click()
         assert configuration_service.get_setting("ui.theme") == "light"
+        assert configuration_service.get_setting("ui.colors.accent") == "#336699"
+        assert configuration_service.get_setting("ui.font.family") == selected_font
+        assert configuration_service.get_setting("ui.font.size") == 12
+        app = QApplication.instance()
+        assert app is not None
+        assert app.font().family() == selected_font
+        assert app.font().pointSize() == 12
+        assert app.palette().color(QPalette.ColorRole.Window).name() == "#eef2f6"
+        assert "#336699" in app.styleSheet()
         assert len(data_controller.list("audit_logs")) == 1
+
+        appearance_settings.theme.setCurrentIndex(appearance_settings.theme.findData("dark"))
+        save_button.click()
+        assert configuration_service.get_setting("ui.theme") == "dark"
+        assert app.palette().color(QPalette.ColorRole.Text).name() == "#f2f4f7"
+        assert "#1d2939" in app.styleSheet()
+        assert len(data_controller.list("audit_logs")) == 2
+
+        app.setFont(QFont(selected_font, 9))
+        dashboard.theme_manager.apply_saved()
+        assert app.font().pointSize() == 12
+        assert app.palette().color(QPalette.ColorRole.Text).name() == "#f2f4f7"
 
         database_settings = settings.local_settings.database_tab
         database_settings.backend.setCurrentIndex(database_settings.backend.findData("mysql"))
@@ -108,7 +134,7 @@ def test_sidebar_navigation_and_settings_scope(qtbot, tmp_path):
         database_settings.pool_recycle.setValue(600)
         database_save_button.click()
         assert configuration_service.get_setting("database.pool_recycle_seconds") == 600
-        assert len(data_controller.list("audit_logs")) == 2
+        assert len(data_controller.list("audit_logs")) == 3
         assert business_url not in str(data_controller.list("audit_logs"))
     finally:
         data_controller.close()

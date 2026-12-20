@@ -25,6 +25,7 @@ from src.services.auth_service import (
 )
 from src.services.configuration_service import ConfigurationService
 from src.ui.features.dashboard.dashboard_view import DashboardView
+from src.ui.shared.theme_manager import ThemeManager
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,8 @@ class AuthWindow(QMainWindow):
         super().__init__()
         self.authentication_service = authentication_service
         self.configuration_service = configuration_service
+        self.theme_manager = ThemeManager(configuration_service)
+        self.theme_manager.apply_saved()
         self.dashboard: DashboardView | None = None
         self.setWindowTitle("Construction")
         self.resize(480, 440)
@@ -75,6 +78,7 @@ class AuthWindow(QMainWindow):
         layout.addWidget(self.login_message)
 
         login_button = QPushButton("Sign in")
+        login_button.setProperty("primary", True)
         login_button.clicked.connect(self._login)
         layout.addWidget(login_button)
         signup_button = QPushButton("Create an account")
@@ -112,6 +116,7 @@ class AuthWindow(QMainWindow):
         layout.addWidget(self.signup_message)
 
         signup_button = QPushButton("Create account")
+        signup_button.setProperty("primary", True)
         signup_button.clicked.connect(self._register)
         layout.addWidget(signup_button)
         login_button = QPushButton("Back to sign in")
@@ -182,6 +187,7 @@ class AuthWindow(QMainWindow):
             user,
             self.configuration_service,
             self.authentication_service.audit_log,
+            self.theme_manager,
         )
         self.dashboard.logged_out.connect(self._show_authentication)
         self.pages.addWidget(self.dashboard)

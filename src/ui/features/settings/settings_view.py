@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Mapping
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QCheckBox,
+    QColorDialog,
     QComboBox,
+    QFontComboBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -27,6 +31,7 @@ from src.core.exceptions import ConfigurationError
 from src.core.operating_mode import OperatingMode
 from src.services.audit_log_service import AuditLoggingError, AuditLogService
 from src.services.configuration_service import ConfigurationService
+from src.ui.shared.theme_manager import ThemeManager
 
 logger = logging.getLogger(__name__)
 
@@ -47,23 +52,30 @@ class SettingsView(QWidget):
         self,
         configuration_service: ConfigurationService,
         audit_log: AuditLogService,
+        theme_manager: ThemeManager | None = None,
     ) -> None:
         super().__init__()
+        self.theme_manager = theme_manager or ThemeManager(configuration_service)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(32, 30, 32, 32)
         layout.setSpacing(18)
 
         title = QLabel("Settings")
-        title.setStyleSheet("color: #172B4D; font-size: 25px; font-weight: 700;")
+        title.setObjectName("heading")
+        title.setStyleSheet("font-size: 25px; font-weight: 700;")
         subtitle = QLabel("Manage preferences and connection settings for this workspace.")
-        subtitle.setStyleSheet("color: #667085; font-size: 13px;")
+        subtitle.setObjectName("mutedText")
+        subtitle.setStyleSheet("font-size: 13px;")
         layout.addWidget(title)
         layout.addWidget(subtitle)
 
         self.scope_tabs = QTabWidget()
         self.scope_tabs.setDocumentMode(True)
-        self.scope_tabs.setStyleSheet(_tab_style())
-        self.local_settings = LocalSettingsView(configuration_service, audit_log)
+        self.local_settings = LocalSettingsView(
+            configuration_service,
+            audit_log,
+            self.theme_manager,
+        )
         self.cloud_settings = _CloudSettingsView()
         self.scope_tabs.addTab(self.local_settings, "Local")
         self.scope_tabs.addTab(self.cloud_settings, "Cloud")
@@ -81,6 +93,7 @@ class LocalSettingsView(QWidget):
         self,
         configuration_service: ConfigurationService,
         audit_log: AuditLogService,
+        theme_manager: ThemeManager,
     ) -> None:
         super().__init__()
         layout = QVBoxLayout(self)
@@ -88,12 +101,17 @@ class LocalSettingsView(QWidget):
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.setStyleSheet(_tab_style())
         self.general_tab = _GeneralSettings(configuration_service, audit_log)
+        self.appearance_tab = _AppearanceSettings(
+            configuration_service,
+            audit_log,
+            theme_manager,
+        )
         self.database_tab = _DatabaseSettings(configuration_service, audit_log)
         self.host_tab = _HostSettings(configuration_service, audit_log)
         self.client_tab = _ClientSettings(configuration_service, audit_log)
         self.tabs.addTab(self.general_tab, "General")
+        self.tabs.addTab(self.appearance_tab, "Appearance")
         self.tabs.addTab(self.database_tab, "Database")
         self.tabs.addTab(self.host_tab, "Host")
         self.tabs.addTab(self.client_tab, "Client")
@@ -118,10 +136,6 @@ class _SettingsForm(QWidget):
 
         self.card = QFrame()
         self.card.setObjectName("settingsCard")
-        self.card.setStyleSheet(
-            "QFrame#settingsCard { background: #FFFFFF; "
-            "border: 1px solid #EAECF0; border-radius: 8px; }"
-        )
         self.card_layout = QVBoxLayout(self.card)
         self.card_layout.setContentsMargins(24, 22, 24, 22)
         self.card_layout.setSpacing(18)
@@ -129,15 +143,16 @@ class _SettingsForm(QWidget):
 
         self.status = QLabel()
         self.status.setWordWrap(True)
-        self.status.setStyleSheet("color: #667085;")
+        self.status.setObjectName("mutedText")
         outer.addWidget(self.status)
         outer.addStretch(1)
 
     def add_heading(self, title: str, description: str) -> None:
         heading = QLabel(title)
-        heading.setStyleSheet("color: #344054; font-size: 16px; font-weight: 600;")
+        heading.setStyleSheet("font-size: 16px; font-weight: 600;")
         note = QLabel(description)
-        note.setStyleSheet("color: #667085; font-size: 12px;")
+        note.setObjectName("mutedText")
+        note.setStyleSheet("font-size: 12px;")
         note.setWordWrap(True)
         self.card_layout.addWidget(heading)
         self.card_layout.addWidget(note)
@@ -155,11 +170,7 @@ class _SettingsForm(QWidget):
         row.addStretch(1)
         button = QPushButton("Save changes")
         button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setStyleSheet(
-            "QPushButton { color: #FFFFFF; background: #175CD3; border: 0; "
-            "border-radius: 6px; padding: 10px 18px; font-weight: 600; }"
-            "QPushButton:hover { background: #1849A9; }"
-        )
+        button.setProperty("primary", True)
         button.clicked.connect(callback)
         row.addWidget(button)
         self.card_layout.addLayout(row)
@@ -174,7 +185,7 @@ class _SettingsForm(QWidget):
         before: Mapping[str, object],
         after: Mapping[str, object],
         operation: Callable[[], None],
-    ) -> None:
+    ) -> bool:
         try:
             with self.audit_log.track(
                 resource="settings",
@@ -186,19 +197,25 @@ class _SettingsForm(QWidget):
                 event.after = dict(after)
         except AuditLoggingError as exc:
             self.status.setText(f"Settings changed, but audit logging failed: {exc}")
-            self.status.setStyleSheet("color: #B42318;")
+            self.status.setProperty("status", "error")
         except ConfigurationError as exc:
             self.status.setText(str(exc))
-            self.status.setStyleSheet("color: #B42318;")
+            self.status.setProperty("status", "error")
         except SQLAlchemyError:
             logger.exception("Could not save the %s settings.", self.section_name)
             self.status.setText(
                 "Settings could not be saved. Check the local and business databases."
             )
-            self.status.setStyleSheet("color: #B42318;")
+            self.status.setProperty("status", "error")
         else:
             self.status.setText("Settings saved.")
-            self.status.setStyleSheet("color: #067647;")
+            self.status.setProperty("status", "success")
+            self.status.style().unpolish(self.status)
+            self.status.style().polish(self.status)
+            return True
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
+        return False
 
 
 class _GeneralSettings(_SettingsForm):
@@ -210,24 +227,18 @@ class _GeneralSettings(_SettingsForm):
         super().__init__(configuration_service, audit_log, "general")
         self.add_heading(
             "General preferences",
-            "Control the appearance and behavior of the application.",
+            "Control the language and behavior of the application.",
         )
         form = self.add_form()
 
-        self.theme = QComboBox()
-        self.theme.addItem("System default", "system")
-        self.theme.addItem("Light", "light")
-        self.theme.addItem("Dark", "dark")
         self.language = QComboBox()
         self.language.addItem("English", "en")
         self.start_maximized = QCheckBox("Open the application maximized")
         self.confirm_destructive = QCheckBox("Confirm destructive actions")
-        form.addRow("Theme", self.theme)
         form.addRow("Language", self.language)
         form.addRow("", self.start_maximized)
         form.addRow("", self.confirm_destructive)
 
-        _set_combo_value(self.theme, self.setting("ui.theme", "system"))
         _set_combo_value(self.language, self.setting("ui.language", "en"))
         self.start_maximized.setChecked(bool(self.setting("ui.start_maximized", False)))
         self.confirm_destructive.setChecked(
@@ -237,7 +248,6 @@ class _GeneralSettings(_SettingsForm):
 
     def _save(self) -> None:
         values = {
-            "ui.theme": self.theme.currentData(),
             "ui.language": self.language.currentData(),
             "ui.start_maximized": self.start_maximized.isChecked(),
             "ui.confirm_destructive_actions": self.confirm_destructive.isChecked(),
@@ -245,7 +255,6 @@ class _GeneralSettings(_SettingsForm):
         before = {
             key: self.setting(key, default)
             for key, default in {
-                "ui.theme": "system",
                 "ui.language": "en",
                 "ui.start_maximized": False,
                 "ui.confirm_destructive_actions": True,
@@ -257,6 +266,151 @@ class _GeneralSettings(_SettingsForm):
             values,
             lambda: self.configuration_service.set_settings(values),
         )
+
+
+class _AppearanceSettings(_SettingsForm):
+    _COLORS = (
+        ("Accent", "accent"),
+        ("Page background", "background"),
+        ("Panel background", "surface"),
+        ("Primary text", "text"),
+        ("Secondary text", "muted_text"),
+        ("Borders", "border"),
+    )
+
+    def __init__(
+        self,
+        configuration_service: ConfigurationService,
+        audit_log: AuditLogService,
+        theme_manager: ThemeManager,
+    ) -> None:
+        super().__init__(configuration_service, audit_log, "appearance")
+        self.theme_manager = theme_manager
+        self.add_heading(
+            "Appearance",
+            "Choose a theme and adjust the colors used across the application.",
+        )
+        form = self.add_form()
+        self.theme = QComboBox()
+        self.theme.addItem("System default", "system")
+        self.theme.addItem("Light", "light")
+        self.theme.addItem("Dark", "dark")
+        _set_combo_value(self.theme, self.setting("ui.theme", "system"))
+        form.addRow("Theme", self.theme)
+
+        self.font_family = QFontComboBox()
+        stored_family = self.setting("ui.font.family", "Segoe UI")
+        if isinstance(stored_family, str):
+            self.font_family.setCurrentFont(QFont(stored_family))
+        self.font_size = QSpinBox()
+        self.font_size.setRange(8, 24)
+        self.font_size.setSuffix(" pt")
+        stored_size = self.setting("ui.font.size", 10)
+        self.font_size.setValue(
+            stored_size
+            if isinstance(stored_size, int) and not isinstance(stored_size, bool)
+            else 10
+        )
+        form.addRow("Font family", self.font_family)
+        form.addRow("Font size", self.font_size)
+
+        self.color_fields: dict[str, QLineEdit] = {}
+        selected_theme = self.theme.currentData()
+        self._previous_theme = selected_theme if isinstance(selected_theme, str) else "system"
+        defaults = theme_manager.default_colors(self._previous_theme)
+        saved_colors = theme_manager.saved_colors(self._previous_theme)
+        for label, name in self._COLORS:
+            stored_value = saved_colors[name]
+            default = defaults[name]
+            line_edit = QLineEdit(str(stored_value if stored_value is not None else default))
+            line_edit.setMaxLength(7)
+            line_edit.setPlaceholderText("#RRGGBB")
+            choose_button = QPushButton("Choose...")
+            choose_button.clicked.connect(
+                lambda _checked=False, field=line_edit: self._choose_color(field)
+            )
+            color_row = QHBoxLayout()
+            color_row.addWidget(line_edit, 1)
+            color_row.addWidget(choose_button)
+            form.addRow(label, color_row)
+            self.color_fields[name] = line_edit
+        self.theme.currentIndexChanged.connect(self._theme_changed)
+        self.add_save_button(self._save)
+
+    def _theme_changed(self) -> None:
+        selected = self.theme.currentData()
+        if not isinstance(selected, str):
+            return
+        previous_defaults = self.theme_manager.default_colors(self._previous_theme)
+        selected_defaults = self.theme_manager.default_colors(selected)
+        for _, name in self._COLORS:
+            field = self.color_fields[name]
+            if QColor(field.text()).name() == QColor(previous_defaults[name]).name():
+                field.setText(selected_defaults[name])
+        self._previous_theme = selected
+
+    def _choose_color(self, field: QLineEdit) -> None:
+        selected = QColorDialog.getColor(QColor(field.text()), self)
+        if selected.isValid():
+            field.setText(selected.name())
+
+    def _save(self) -> None:
+        colors = {name: field.text().strip() for name, field in self.color_fields.items()}
+        invalid = [
+            name
+            for name, value in colors.items()
+            if re.fullmatch(r"#[0-9A-Fa-f]{6}", value) is None
+        ]
+        if invalid:
+            self.status.setText(f"Enter #RRGGBB color values for: {', '.join(invalid)}.")
+            self.status.setProperty("status", "error")
+            self.status.style().unpolish(self.status)
+            self.status.style().polish(self.status)
+            return
+        colors = {name: QColor(value).name() for name, value in colors.items()}
+
+        values: dict[str, object] = {
+            "ui.theme": self.theme.currentData(),
+            "ui.font.family": self.font_family.currentFont().family(),
+            "ui.font.size": self.font_size.value(),
+            **{f"ui.colors.{name}": value for name, value in colors.items()},
+        }
+        before = {
+            "theme": self.setting("ui.theme", "system"),
+            "font_family": self.setting("ui.font.family", "Segoe UI"),
+            "font_size": self.setting("ui.font.size", 10),
+            **{
+                f"color_{name}": self.setting(
+                    f"ui.colors.{name}",
+                    self.theme_manager.default_colors(
+                        str(self.configuration_service.get_setting("ui.theme") or "system")
+                    )[name],
+                )
+                for _, name in self._COLORS
+            },
+        }
+        after = {
+            "theme": values["ui.theme"],
+            "font_family": values["ui.font.family"],
+            "font_size": values["ui.font.size"],
+            **{f"color_{name}": value for name, value in colors.items()},
+        }
+        saved = self.save(
+            "appearance",
+            before,
+            after,
+            lambda: self.configuration_service.set_settings(values),
+        )
+        persisted = all(
+            self.configuration_service.get_setting(key) == value for key, value in values.items()
+        )
+        if saved or persisted:
+            self.theme_manager.apply(
+                str(values["ui.theme"]),
+                colors,
+                values["ui.font.family"],
+                values["ui.font.size"],
+            )
 
 
 class _DatabaseSettings(_SettingsForm):
@@ -314,13 +468,17 @@ class _DatabaseSettings(_SettingsForm):
         url = self.url.text().strip()
         if not isinstance(backend, str) or not url:
             self.status.setText("Select a database type and enter its connection URL.")
-            self.status.setStyleSheet("color: #B42318;")
+            self.status.setProperty("status", "error")
+            self.status.style().unpolish(self.status)
+            self.status.style().polish(self.status)
             return
         try:
             url_backend = make_url(url).get_backend_name()
         except ArgumentError:
             self.status.setText("Enter a valid SQLAlchemy connection URL.")
-            self.status.setStyleSheet("color: #B42318;")
+            self.status.setProperty("status", "error")
+            self.status.style().unpolish(self.status)
+            self.status.style().polish(self.status)
             return
 
         expected_backend = {"sqlserver": "mssql"}.get(backend, backend)
@@ -328,7 +486,9 @@ class _DatabaseSettings(_SettingsForm):
             self.status.setText(
                 f"The URL uses the {url_backend} dialect, but {backend} is selected."
             )
-            self.status.setStyleSheet("color: #B42318;")
+            self.status.setProperty("status", "error")
+            self.status.style().unpolish(self.status)
+            self.status.style().polish(self.status)
             return
 
         values = {
@@ -458,47 +618,17 @@ class _CloudSettingsView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 18, 0, 0)
         panel = QFrame()
-        panel.setStyleSheet(
-            "QFrame { background: #FFFFFF; border: 1px solid #EAECF0; border-radius: 8px; }"
-        )
+        panel.setObjectName("cloudPanel")
         panel_layout = QVBoxLayout(panel)
         panel_layout.setContentsMargins(32, 40, 32, 40)
         panel_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title = QLabel("Cloud settings")
-        title.setStyleSheet("color: #344054; font-size: 17px; font-weight: 600;")
+        title.setStyleSheet("font-size: 17px; font-weight: 600;")
         note = QLabel("Cloud settings will be available in a future update.")
-        note.setStyleSheet("color: #667085;")
+        note.setObjectName("mutedText")
         panel_layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
         panel_layout.addWidget(note, alignment=Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(panel, 1)
-
-
-def _tab_style() -> str:
-    return """
-    QTabWidget::pane {
-        background: transparent;
-        border: 0;
-        top: -1px;
-    }
-    QTabBar::tab {
-        background: transparent;
-        color: #667085;
-        border: 0;
-        border-bottom: 2px solid transparent;
-        padding: 11px 16px;
-        margin-right: 8px;
-        font-size: 12px;
-        font-weight: 600;
-    }
-    QTabBar::tab:selected {
-        color: #175CD3;
-        border-bottom: 2px solid #175CD3;
-    }
-    QTabBar::tab:hover:!selected {
-        color: #344054;
-        background: #F2F4F7;
-    }
-    """
 
 
 def _set_combo_value(combo: QComboBox, value: object) -> None:

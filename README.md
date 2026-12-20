@@ -60,8 +60,8 @@ printed to the terminal.
 
 Starter settings are defined in `src/core/local_settings.py` as a mapping of
 setting keys to `(value, description)` pairs. On startup, the app inserts
-missing entries and updates existing entries only when their configured value
-or supplied description differs. Entries not listed there are left alone.
+missing entries and refreshes changed descriptions without replacing existing
+user-configured values. Entries not listed there are left alone.
 
 The application configuration database is stored in the platform user config
 directory as `app.db`. `database.backend` and `database.url` are starter
@@ -73,8 +73,10 @@ not in `local_settings.py`.
 
 The Settings view separates Local and Cloud settings scopes without changing
 the app's configured operating mode. Local settings are grouped under General,
-Database, Host, and Client tabs. Cloud settings currently show an empty state
-until cloud configuration is implemented.
+Appearance, Database, Host, and Client tabs. Appearance provides system, light, and dark themes, editable color values,
+font family and size, and applies saved preferences across the application.
+Cloud settings currently show an empty state until cloud configuration is
+implemented.
 
 ## Database migrations
 

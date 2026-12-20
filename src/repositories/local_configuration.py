@@ -1,7 +1,5 @@
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-
 from src.infrastructure.database.local.models import (
     AppSetting,
     ClientConfig,
@@ -46,7 +44,7 @@ class LocalConfigurationRepository:
         self,
         settings: dict[str, tuple[object, str | None]],
     ) -> int:
-        """Insert missing application settings and update only changed values.
+        """Insert missing settings and refresh descriptions without replacing values.
 
         Existing values omitted from ``settings`` are left untouched. Returns
         the number of rows inserted or changed.
@@ -55,18 +53,12 @@ class LocalConfigurationRepository:
         for key, (value, description) in settings.items():
             setting = self.get_setting(key)
             if setting is None:
-                self.session.add(
-                    AppSetting(key=key, value=value, description=description)
-                )
+                self.session.add(AppSetting(key=key, value=value, description=description))
                 changed += 1
                 continue
 
-            if setting.value != value or (
-                description is not None and setting.description != description
-            ):
-                setting.value = value
-                if description is not None:
-                    setting.description = description
+            if description is not None and setting.description != description:
+                setting.description = description
                 changed += 1
 
         if changed:
