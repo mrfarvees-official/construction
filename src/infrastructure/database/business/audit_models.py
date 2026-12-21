@@ -18,9 +18,12 @@ class Resource(BusinessBase):
     """A reusable feature/resource catalog entry."""
 
     __tablename__ = "resources"
-    __table_args__ = (UniqueConstraint("resource_key", name="uq_resources_key"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "resource_key", name="uq_resources_tenant_key"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), nullable=False)
     resource_key: Mapped[str] = mapped_column(String(100), nullable=False)
     display_name: Mapped[str] = mapped_column(String(150), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -31,9 +34,12 @@ class Action(BusinessBase):
     """A reusable operation catalog entry such as create, import, or print."""
 
     __tablename__ = "actions"
-    __table_args__ = (UniqueConstraint("action_key", name="uq_actions_key"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "action_key", name="uq_actions_tenant_key"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), nullable=False)
     action_key: Mapped[str] = mapped_column(String(40), nullable=False)
     display_name: Mapped[str] = mapped_column(String(100), nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -48,9 +54,11 @@ class AuditLog(BusinessBase):
         Index("ix_audit_logs_occurred_at", "occurred_at"),
         Index("ix_audit_logs_resource_record", "resource_id", "record_id"),
         Index("ix_audit_logs_action_outcome", "action_id", "outcome"),
+        Index("ix_audit_logs_tenant_id", "tenant_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), nullable=False)
     resource_id: Mapped[int] = mapped_column(
         ForeignKey("resources.id"),
         nullable=False,

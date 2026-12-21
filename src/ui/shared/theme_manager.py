@@ -389,6 +389,44 @@ def _application_style(
         min-height: {minimum_height}px;
         selection-background-color: {colors["accent"]};
     }}
+    QTableWidget {{
+        color: {colors["text"]};
+        background: {colors["surface"]};
+        alternate-background-color: {colors["background"]};
+        border: 0;
+        border-left: 1px solid {colors["border"]};
+        border-right: 1px solid {colors["border"]};
+        border-bottom: 1px solid {colors["border"]};
+        border-radius: {corner_radius}px;
+        selection-background-color: {colors["accent"]};
+        selection-color: {colors["accent_text"]};
+    }}
+    QTableWidget::item {{
+        padding: {vertical_padding}px {horizontal_padding}px;
+        border-bottom: 1px solid {colors["border"]};
+    }}
+    QTableWidget::item:selected {{
+        color: {colors["text"]};
+        background: {colors["hover"]};
+    }}
+    QTableWidget::item:focus {{ border: 0; outline: 0; }}
+    QHeaderView::section {{
+        color: {colors["text"]};
+        background: {colors["background"]};
+        border: 0;
+        border-top: 1px solid {colors["border"]};
+        border-right: 1px solid {colors["border"]};
+        border-bottom: 1px solid {colors["border"]};
+        padding: {vertical_padding}px {horizontal_padding}px;
+        font-weight: 600;
+    }}
+    QTableCornerButton::section {{
+        background: {colors["background"]};
+        border: 0;
+        border-top: 1px solid {colors["border"]};
+        border-right: 1px solid {colors["border"]};
+        border-bottom: 1px solid {colors["border"]};
+    }}
     QComboBox {{ padding-right: {arrow_padding}px; }}
     QComboBox::drop-down {{
         subcontrol-origin: padding;

@@ -38,8 +38,13 @@ from src.core.operating_mode import OperatingMode
 from src.core.paths import AppPaths
 from src.infrastructure.database.providers import ConnectionSpec
 from src.services.audit_log_service import AuditLoggingError, AuditLogService
+from src.services.auth_service import AuthenticatedUser
+from src.services.authorization_service import AuthorizationService
+from src.services.business_data_verification_service import BusinessDataVerificationService
 from src.services.configuration_service import ConfigurationService
 from src.services.database_switch_service import DatabaseSwitchService
+from src.services.data_controller import DataController
+from src.ui.features.settings.verification_settings import VerificationSettingsView
 from src.ui.shared.theme_manager import ThemeManager
 
 logger = logging.getLogger(__name__)
@@ -68,6 +73,10 @@ class SettingsView(QWidget):
         configuration_service: ConfigurationService,
         audit_log: AuditLogService,
         theme_manager: ThemeManager | None = None,
+        *,
+        actor: AuthenticatedUser | None = None,
+        business_data: DataController | None = None,
+        authorization: AuthorizationService | None = None,
     ) -> None:
         super().__init__()
         self.theme_manager = theme_manager or ThemeManager(configuration_service)
@@ -87,6 +96,9 @@ class SettingsView(QWidget):
         self.local_settings = LocalSettingsView(
             configuration_service,
             audit_log,
+            actor=actor,
+            business_data=business_data,
+            authorization=authorization,
         )
         self.cloud_settings = _CloudSettingsView()
         self.appearance_settings = _AppearanceSettings(
@@ -111,6 +123,10 @@ class LocalSettingsView(QWidget):
         self,
         configuration_service: ConfigurationService,
         audit_log: AuditLogService,
+        *,
+        actor: AuthenticatedUser | None = None,
+        business_data: DataController | None = None,
+        authorization: AuthorizationService | None = None,
     ) -> None:
         super().__init__()
         layout = QVBoxLayout(self)
@@ -126,6 +142,20 @@ class LocalSettingsView(QWidget):
         self.tabs.addTab(self.database_tab, "Database")
         self.tabs.addTab(self.host_tab, "Host")
         self.tabs.addTab(self.client_tab, "Client")
+        if (
+            actor is not None
+            and business_data is not None
+            and authorization is not None
+            and set(actor.roles).intersection({"admin", "system_developer"})
+            and authorization.can(actor.roles, "verifications", "view", user_id=actor.id)
+        ):
+            verification_service = BusinessDataVerificationService(
+                business_data, audit_log, authorization
+            )
+            self.verification_tab = VerificationSettingsView(
+                actor, business_data, verification_service
+            )
+            self.tabs.addTab(self.verification_tab, "Verification")
         layout.addWidget(self.tabs)
 
 
@@ -954,13 +984,30 @@ class _DatabaseSettings(_SettingsForm):
                 self._show_validation_error("Select a valid .mdb or .accdb Access database file.")
                 return
             try:
+                import pyodbc
+            except ImportError:
+                self._show_validation_error(
+                    "Microsoft Access requires pyodbc and a matching installed ODBC driver."
+                )
+                return
+            access_driver = self.access_driver.currentText().strip()
+            if access_driver.casefold() not in {
+                installed.casefold() for installed in pyodbc.drivers()
+            }:
+                self._show_validation_error(
+                    f"The Access ODBC driver {access_driver!r} is not installed. "
+                    "Install the Microsoft Access Database Engine with the same 32/64-bit "
+                    "architecture as this application."
+                )
+                return
+            try:
                 url = ConfigurationService.build_database_url(
                     backend,
                     database_name=database_name,
                     username=username,
                     password=password,
                     access_file=database_name,
-                    access_driver=self.access_driver.currentText().strip(),
+                    access_driver=access_driver,
                 )
             except ConfigurationError as exc:
                 self._show_validation_error(str(exc))

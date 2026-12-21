@@ -18,11 +18,14 @@ dependencies = [
     "keyring>=25.5",
     "psycopg[binary]>=3.2",
     "PyMySQL>=1.1",
+    "sqlalchemy-access>=2.0.3",
+    "pyodbc>=5.0",
     "fastapi>=0.115",
     "uvicorn[standard]>=0.34",
     "httpx>=0.28",
     "argon2-cffi>=23.1",
     "zeroconf>=0.140",
+    "cel-python>=0.2.0",
 ]
 
 [project.optional-dependencies]

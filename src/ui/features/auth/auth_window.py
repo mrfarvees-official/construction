@@ -30,6 +30,8 @@ from src.services.auth_service import (
     AuthenticationError,
     AuthenticationService,
 )
+from src.services.business_data_verification_service import BusinessDataValidationError
+from src.services.authorization_service import AuthorizationService
 from src.services.configuration_service import ConfigurationService
 from src.ui.features.dashboard.dashboard_view import DashboardView
 from src.ui.shared.theme_manager import ThemeManager
@@ -109,6 +111,7 @@ class AuthWindow(QMainWindow):
         login_button.clicked.connect(self._login)
         signup_button = QPushButton("Sign up")
         signup_button.clicked.connect(self._show_signup)
+        self.signup_entry_button = signup_button
         button_row.addWidget(login_button, 1)
         button_row.addWidget(signup_button, 1)
         layout.addLayout(button_row)
@@ -167,6 +170,8 @@ class AuthWindow(QMainWindow):
         form.setHorizontalSpacing(18)
         form.setVerticalSpacing(12)
         self.signup_name = QLineEdit()
+        self.signup_company = QLineEdit()
+        self.signup_registration = QLineEdit()
         self.signup_email = QLineEdit()
         self.signup_email.setPlaceholderText("name@example.com")
         self.signup_password = QLineEdit()
@@ -176,6 +181,8 @@ class AuthWindow(QMainWindow):
         self.signup_confirmation.setEchoMode(QLineEdit.EchoMode.Password)
         self.signup_confirmation.setMaxLength(1024)
         form.addRow("Full name", self.signup_name)
+        form.addRow("Company name", self.signup_company)
+        form.addRow("Company registration number", self.signup_registration)
         form.addRow("Email", self.signup_email)
         form.addRow("Password", self.signup_password)
         form.addRow("Confirm password", self.signup_confirmation)
@@ -280,8 +287,10 @@ class AuthWindow(QMainWindow):
                 self.signup_email.text(),
                 self.signup_name.text(),
                 self.signup_password.text(),
+                self.signup_company.text(),
+                self.signup_registration.text(),
             )
-        except AuthenticationError as exc:
+        except (AuthenticationError, BusinessDataValidationError) as exc:
             self.signup_message.setText(str(exc))
         except AuditLoggingError as exc:
             self.signup_message.setText(str(exc))
@@ -294,10 +303,17 @@ class AuthWindow(QMainWindow):
             self.login_email.setText(user.email)
             self.login_password.clear()
             self.signup_name.clear()
+            self.signup_company.clear()
+            self.signup_registration.clear()
             self.signup_email.clear()
             self.signup_password.clear()
             self.signup_confirmation.clear()
-            self.login_message.setText("Account created. Sign in to continue.")
+            self.login_message.setText(
+                "Account created. Sign in to continue."
+                if user.roles
+                else "Account created. Sign in to continue. A company administrator must "
+                "assign your role before you can access workspace areas."
+            )
             self.auth_pages.setCurrentWidget(self.login_page)
 
     def _show_signup(self) -> None:
@@ -323,7 +339,7 @@ class AuthWindow(QMainWindow):
                 self.reset_current_password.text(),
                 self.reset_password.text(),
             )
-        except AuthenticationError as exc:
+        except (AuthenticationError, BusinessDataValidationError) as exc:
             self.reset_message.setText(str(exc))
         except AuditLoggingError as exc:
             self.reset_message.setText(str(exc))
@@ -358,6 +374,7 @@ class AuthWindow(QMainWindow):
             self.configuration_service,
             self.authentication_service.audit_log,
             self.theme_manager,
+            AuthorizationService(self.authentication_service.data_controller),
         )
         self.dashboard.logged_out.connect(self._show_authentication)
         self.pages.addWidget(self.dashboard)
@@ -368,6 +385,7 @@ class AuthWindow(QMainWindow):
             self._center_on_current_screen()
 
     def _show_authentication(self) -> None:
+        self.authentication_service.data_controller.set_tenant(1)
         if self.dashboard is not None:
             self.pages.removeWidget(self.dashboard)
             self.dashboard.deleteLater()

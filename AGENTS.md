@@ -78,6 +78,23 @@
   migration environment and use portable text snapshots rather than vendor JSON
   types.
 
+## Business data verification
+
+- Route every create, update, and delete input for business data through
+  `BusinessDataVerificationService` via `DataController`. Do not apply these
+  rules to local application settings or credentials.
+- Evaluate all enabled verification rules for submitted business fields. An
+  enforced failure must stop the operation and use the rule's configured
+  failure message. A non-enforced failure must still be evaluated and reported
+  as an advisory while allowing the operation to continue.
+- Verification rules belong in the business migration environment. Use
+  portable fields and named constraints, support regular-expression checks,
+  and keep the failure message with each rule. Do not log submitted values
+  when reporting verification failures.
+- Administrator rule management must use the audited verification service and
+  provide clear validation feedback. Invalid regular expressions must be
+  rejected when a rule is saved.
+
 ## Authentication and password recovery
 
 - Password recovery is currently local-only. Keep it on the SQL authentication
@@ -130,6 +147,12 @@
   overlap; align fields consistently and give paired fields equal-width
   columns. Let vertical and horizontal scrollbars appear only when content
   exceeds the available viewport.
+- Tables must expand to the parent container. Size columns to show their
+  headers and cell contents, then distribute spare viewport width across all
+  columns. Keep full cell values visible; show a horizontal scrollbar when
+  content cannot fit in the available width instead of clipping text.
+- Keep table cells read-only by default. Do not enable direct in-cell editing
+  unless the user explicitly requests it for a specific table or field.
 - Keep application-wide theme and palette behavior in the shared UI layer.
   Settings' Appearance tab must apply saved theme and color values across all
   existing and newly opened panels; avoid hard-coded foreground/background
@@ -138,3 +161,12 @@
   dropdown and numeric stepper indicators visible in every theme.
 - Scale input padding with the selected font, and derive font-size limits from
   the current window and available display dimensions.
+
+## Business tenant isolation
+
+- Every company signup creates one tenant using a globally unique, normalized company registration number. User email addresses are globally unique across tenants.
+- Every business table except the root `tenants` registry must carry a non-null `tenant_id`. Keep catalogs, users, roles, policies, conditions, verification rules, company profiles, and audit records inside the owning tenant.
+- Scope every business read, update, and delete through the signed-in tenant. Derive `tenant_id` on create from the active session; never trust a tenant identifier supplied by a UI or API payload.
+- Resolve sign-in by globally unique email, then switch to that user's tenant before loading roles or writing tenant audit records. Keep unknown sign-in attempts under the system tenant.
+- A newly registered tenant receives its own `admin` and `system_developer` roles and wildcard policies; assign the registering user only the `admin` role.
+- Keep tenant schema changes in reversible business migrations. Preserve existing data under a legacy tenant and do not put tenant business data in local settings storage.

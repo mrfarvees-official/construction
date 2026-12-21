@@ -22,18 +22,18 @@ from PySide6.QtWidgets import (
 
 from src.services.audit_log_service import AuditLogService
 from src.services.auth_service import AuthenticatedUser
+from src.services.authorization_service import AuthorizationService
+from src.services.company_profile_service import CompanyProfileService
 from src.services.configuration_service import ConfigurationService
 from src.ui.features.settings.settings_view import SettingsView
+from src.services.user_management_service import UserManagementService
+from src.ui.features.users.user_management_view import UserManagementView
 from src.ui.shared.theme_manager import ThemeManager
 
 SIDEBAR_WIDTH = 248
 _NAVIGATION = (
     ("Dashboard", "Dashboard"),
-    ("Projects", "Projects"),
-    ("Work Orders", "Work Orders"),
-    ("Schedule", "Schedule"),
-    ("Team", "Team"),
-    ("Reports", "Reports"),
+    ("Users", "Company users"),
 )
 
 
@@ -48,9 +48,12 @@ class DashboardView(QWidget):
         configuration_service: ConfigurationService,
         audit_log: AuditLogService,
         theme_manager: ThemeManager | None = None,
+        authorization: AuthorizationService | None = None,
     ) -> None:
         super().__init__()
         self.user = user
+        self.authorization = authorization
+        self.audit_log = audit_log
         self.theme_manager = theme_manager or ThemeManager(configuration_service)
         if theme_manager is None:
             self.theme_manager.apply_saved()
@@ -68,11 +71,27 @@ class DashboardView(QWidget):
 
         self._add_page("Dashboard", _OverviewPage(user.full_name))
         for name, description in _NAVIGATION[1:]:
+            if name == "Users":
+                continue
             self._add_page(name, _PlaceholderPage(name, description))
         self._add_page(
             "Settings",
-            SettingsView(configuration_service, audit_log, self.theme_manager),
+            SettingsView(
+                configuration_service,
+                audit_log,
+                self.theme_manager,
+                actor=user,
+                business_data=authorization.data_controller if authorization else None,
+                authorization=authorization,
+            ),
         )
+        if authorization is not None and authorization.can(
+            user.roles, "users", "view", user_id=user.id
+        ):
+            user_service = UserManagementService(
+                authorization.data_controller, audit_log, authorization
+            )
+            self._add_page("Users", UserManagementView(user, user_service))
         self._show_page("Dashboard")
 
     def _build_sidebar(
@@ -95,6 +114,11 @@ class DashboardView(QWidget):
         section.setObjectName("sectionLabel")
         layout.addWidget(section)
         for name, _ in _NAVIGATION:
+            resource_key = name.casefold().replace(" ", "_")
+            if self.authorization and not self.authorization.can(
+                self.user.roles, resource_key, "view", user_id=self.user.id
+            ):
+                continue
             button = QPushButton(name)
             button.setObjectName("sidebarNav")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -122,6 +146,16 @@ class DashboardView(QWidget):
         )
         profile_button.setMinimumHeight(58)
         profile_menu = QMenu(profile_button)
+        if (
+            self.authorization is not None
+            and set(self.user.roles).intersection({"admin", "system_developer"})
+            and self.authorization.can(
+                self.user.roles, "company_profiles", "view", user_id=self.user.id
+            )
+        ):
+            company_action = profile_menu.addAction("Company information")
+            company_action.triggered.connect(self._show_company_profile)
+            profile_menu.addSeparator()
         settings_action = profile_menu.addAction("Settings")
         settings_action.triggered.connect(lambda: self._show_page("Settings"))
         profile_menu.addSeparator()
@@ -131,6 +165,22 @@ class DashboardView(QWidget):
         self.profile_button = profile_button
         layout.addWidget(profile_button)
         return sidebar
+
+    def _show_company_profile(self) -> None:
+        if self.authorization is None:
+            return
+        if not set(self.user.roles).intersection({"admin", "system_developer"}):
+            return
+        if not self.authorization.can(
+            self.user.roles, "company_profiles", "view", user_id=self.user.id
+        ):
+            return
+        from src.ui.features.company.company_profile_dialog import CompanyProfileDialog
+
+        service = CompanyProfileService(
+            self.authorization.data_controller, self.audit_log, self.authorization
+        )
+        CompanyProfileDialog(self.user, service, self).exec()
 
     def _on_navigation_clicked(self) -> None:
         button = self.sender()
@@ -142,6 +192,13 @@ class DashboardView(QWidget):
         self.page_stack.addWidget(page)
 
     def _show_page(self, name: str) -> None:
+        if name == "Users" and (
+            self.authorization is None
+            or not self.authorization.can(
+                self.user.roles, "users", "view", user_id=self.user.id
+            )
+        ):
+            return
         self.page_stack.setCurrentWidget(self.pages[name])
         for page_name, button in self.navigation_buttons.items():
             active = page_name == name

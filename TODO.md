@@ -14,3 +14,8 @@ todo:
       - Rate limits for reset requests and token verification attempts
       - Audit logging for request, verification, and password update outcomes
       - Generic responses that do not disclose whether an account exists
+  - feature: Company user onboarding with OAuth 2.0 and verified email
+    dependency:
+      - Configured company OAuth 2.0 identity provider
+      - Verified company email claim and domain policy
+      - Invitation or account activation flow for managed users

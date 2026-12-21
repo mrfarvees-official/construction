@@ -6,7 +6,11 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 from src.infrastructure.database.business import (
     audit_models,  # noqa: F401
+    company_models,  # noqa: F401
+    pbac_models,  # noqa: F401
+    verification_models,  # noqa: F401
     user_models,  # noqa: F401
+    tenant_models,  # noqa: F401
 )
 from src.infrastructure.database.business.base import BusinessBase
 
