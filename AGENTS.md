@@ -128,9 +128,10 @@
 - Do not add co-author attribution or `Co-authored-by` trailers to commit
   messages.
 - Commit construction-specific business models, services, migrations, and
-  feature screens to the `construction` branch. Keep shared settings and layout
-  changes on the appropriate shared branch; do not carry construction domain
-  changes into `core`.
+  feature screens on a dedicated branch for that business feature, based on
+  `construction`. Integrate completed business feature branches into
+  `construction`. Keep shared settings and layout changes on the appropriate
+  shared branch; do not carry construction domain changes into `core`.
 
 ## Desktop UI
 
