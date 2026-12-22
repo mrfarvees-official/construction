@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -34,6 +36,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 from src.core.exceptions import ConfigurationError
+from src.core.local_settings import LOCAL_SETTINGS
 from src.core.operating_mode import OperatingMode
 from src.core.paths import AppPaths
 from src.infrastructure.database.providers import ConnectionSpec
@@ -172,14 +175,16 @@ class _SettingsForm(QWidget):
         self.section_name = section_name
 
         outer = QVBoxLayout(self)
+        outer.setProperty("uiSpacingRole", "section")
         outer.setContentsMargins(0, 16, 0, 0)
-        outer.setSpacing(14)
+        outer.setSpacing(int(configuration_service.get_setting("ui.layout.section_spacing_px") or 14))
 
         self.card = QFrame()
         self.card.setObjectName("settingsCard")
         self.card_layout = QVBoxLayout(self.card)
+        self.card_layout.setProperty("uiSpacingRole", "section")
         self.card_layout.setContentsMargins(24, 22, 24, 22)
-        self.card_layout.setSpacing(18)
+        self.card_layout.setSpacing(int(configuration_service.get_setting("ui.layout.section_spacing_px") or 14))
         self.card_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.scroll_area = QScrollArea()
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
@@ -206,8 +211,9 @@ class _SettingsForm(QWidget):
 
     def add_form(self) -> QFormLayout:
         form = QFormLayout()
+        form.setProperty("uiSpacingRole", "form-row")
         form.setHorizontalSpacing(28)
-        form.setVerticalSpacing(16)
+        form.setVerticalSpacing(int(self.configuration_service.get_setting("ui.layout.form_row_spacing_px") or 10))
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.card_layout.addLayout(form)
         return form
@@ -341,8 +347,9 @@ class _AppearanceSettings(_SettingsForm):
             "Choose a theme, colors, and fonts. Font-size limits adapt to your window and display.",
         )
         form = QGridLayout()
+        form.setProperty("uiSpacingRole", "form-row")
         form.setHorizontalSpacing(24)
-        form.setVerticalSpacing(16)
+        form.setVerticalSpacing(int(self.configuration_service.get_setting("ui.layout.form_row_spacing_px") or 10))
         form.setColumnMinimumWidth(0, 120)
         form.setColumnMinimumWidth(2, 120)
         form.setColumnStretch(1, 1)
@@ -406,7 +413,7 @@ class _AppearanceSettings(_SettingsForm):
         self.common_margin = QSpinBox()
         self.common_margin.setRange(0, 32)
         self.common_margin.setSuffix(" px")
-        self.common_margin.setValue(self.setting("ui.layout.margin_px", 4))
+        self.common_margin.setValue(self.setting("ui.layout.margin_px", 1))
         self.common_padding = QSpinBox()
         self.common_padding.setRange(0, 32)
         self.common_padding.setSuffix(" px")
@@ -414,7 +421,16 @@ class _AppearanceSettings(_SettingsForm):
         self.common_spacing = QSpinBox()
         self.common_spacing.setRange(0, 32)
         self.common_spacing.setSuffix(" px")
-        self.common_spacing.setValue(self.setting("ui.layout.spacing_px", 8))
+        self.common_spacing.setValue(self.setting("ui.layout.spacing_px", 4))
+        self.sidebar_spacing = self._spin_setting("ui.layout.sidebar_spacing_px", 2)
+        self.sidebar_item_height = self._spin_setting("ui.layout.sidebar_item_height_px", 34)
+        self.form_row_spacing = self._spin_setting("ui.layout.form_row_spacing_px", 10)
+        self.section_spacing = self._spin_setting("ui.layout.section_spacing_px", 14)
+        self.dialog_spacing = self._spin_setting("ui.layout.dialog_spacing_px", 12)
+        self.input_height = self._spin_setting("ui.component.input_height_px", 38)
+        self.input_padding = self._spin_setting("ui.component.input_padding_px", 8)
+        self.button_height = self._spin_setting("ui.component.button_height_px", 36)
+        self.table_row_height = self._spin_setting("ui.component.table_row_height_px", 40)
 
         self.color_fields: dict[str, QLineEdit] = {}
         color_rows: dict[str, QWidget] = {}
@@ -458,8 +474,34 @@ class _AppearanceSettings(_SettingsForm):
         add_pair(8, 0, "Common margin", self.common_margin)
         add_pair(8, 1, "Common padding", self.common_padding)
         add_pair(9, 0, "Common spacing", self.common_spacing)
+        add_pair(9, 1, "Sidebar item spacing", self.sidebar_spacing)
+        add_pair(10, 0, "Sidebar item height", self.sidebar_item_height)
+        add_pair(10, 1, "Form row spacing", self.form_row_spacing)
+        add_pair(11, 0, "Section spacing", self.section_spacing)
+        add_pair(11, 1, "Dialog spacing", self.dialog_spacing)
+        add_pair(12, 0, "Input height", self.input_height)
+        add_pair(12, 1, "Input padding", self.input_padding)
+        add_pair(13, 0, "Button height", self.button_height)
+        add_pair(13, 1, "Table row height", self.table_row_height)
         self.theme.currentIndexChanged.connect(self._theme_changed)
-        self.add_save_button(self._save)
+        self.settings_table = QTableWidget(0, 3)
+        self.settings_table.setHorizontalHeaderLabels(["Setting", "Default", "Current"])
+        self.settings_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.settings_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self.settings_table.setMaximumHeight(260)
+        self.card_layout.addWidget(self.settings_table)
+        self._refresh_settings_table()
+        action_row = QHBoxLayout()
+        self.reset_button = QPushButton("Reset to defaults")
+        self.reset_button.clicked.connect(self._reset_defaults)
+        action_row.addWidget(self.reset_button)
+        action_row.addStretch(1)
+        save_button = QPushButton("Save changes")
+        save_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        save_button.setProperty("primary", True)
+        save_button.clicked.connect(self._save)
+        action_row.addWidget(save_button)
+        self.card_layout.addLayout(action_row)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -483,6 +525,98 @@ class _AppearanceSettings(_SettingsForm):
     def _mark_font_size_changed(self) -> None:
         self._font_size_user_changed = True
 
+    def _spin_setting(self, key: str, default: int) -> QSpinBox:
+        control = QSpinBox()
+        control.setRange(0, 64)
+        control.setSuffix(" px")
+        control.setValue(self.setting(key, default))
+        return control
+
+    def _appearance_defaults(self, theme: str = "system") -> dict[str, object]:
+        defaults = {
+            key: value
+            for key, (value, _) in LOCAL_SETTINGS.items()
+            if key.startswith(("ui.font.", "ui.style.", "ui.layout.", "ui.component."))
+        }
+        defaults["ui.theme"] = theme
+        theme_colors = self.theme_manager.default_colors(theme)
+        for name, value in theme_colors.items():
+            if name == "border":
+                defaults[f"ui.colors.border.{theme}"] = value
+            else:
+                defaults[f"ui.colors.{name}"] = value
+        for border_theme in ("system", "light", "dark"):
+            defaults[f"ui.colors.border.{border_theme}"] = self.theme_manager.default_colors(
+                border_theme
+            )["border"]
+        return defaults
+
+    def _refresh_settings_table(self) -> None:
+        theme = str(self.theme.currentData() or "system")
+        defaults = self._appearance_defaults(theme)
+        labels = {
+            "ui.theme": "Theme", "ui.font.family": "Font family", "ui.font.size": "Font size",
+            "ui.font.weight": "Font weight", "ui.font.italic": "Italic font",
+            "ui.font.hover.weight": "Hover font weight", "ui.font.hover.italic": "Italic hover font",
+            "ui.style.corner_radius_px": "Corner radius", "ui.layout.margin_px": "Control margin",
+            "ui.layout.padding_px": "Control padding", "ui.layout.spacing_px": "Common spacing",
+            "ui.layout.sidebar_spacing_px": "Sidebar item spacing", "ui.layout.sidebar_item_height_px": "Sidebar item height",
+            "ui.layout.form_row_spacing_px": "Form row spacing", "ui.layout.section_spacing_px": "Section spacing",
+            "ui.layout.dialog_spacing_px": "Dialog spacing", "ui.component.input_height_px": "Input height",
+            "ui.component.input_padding_px": "Input padding",
+            "ui.component.button_height_px": "Button height", "ui.component.table_row_height_px": "Table row height",
+            "ui.colors.accent": "Accent", "ui.colors.background": "Page background",
+            "ui.colors.surface": "Panel background", "ui.colors.text": "Primary text",
+            "ui.colors.muted_text": "Secondary text", "ui.colors.hover": "Hover background",
+            "ui.colors.hover_text": "Hover text",
+        }
+        theme = self.theme.currentData() or "system"
+        for border_theme in ("system", "light", "dark"):
+            labels[f"ui.colors.border.{border_theme}"] = f"Border ({border_theme.title()} theme)"
+        rows = [(key, label) for key, label in labels.items()]
+        self.settings_table.setRowCount(len(rows))
+        for row, (key, label) in enumerate(rows):
+            default = defaults.get(key, defaults.get("ui.colors.border.system", ""))
+            current = self.configuration_service.get_setting(key)
+            if key.startswith("ui.colors.border."):
+                current_theme = key.rsplit(".", 1)[1]
+                current = self.theme_manager.saved_colors(current_theme)["border"]
+            if current is None:
+                current = default
+            if key.startswith("ui.font.") and key.endswith("italic"):
+                default = "Yes" if default else "No"
+                current = "Yes" if current else "No"
+            for column, value in enumerate((label, default, current)):
+                item = QTableWidgetItem(str(value))
+                self.settings_table.setItem(row, column, item)
+        self.settings_table.resizeColumnsToContents()
+        self.settings_table.horizontalHeader().setStretchLastSection(True)
+
+    def _reset_defaults(self) -> None:
+        defaults = self._appearance_defaults("system")
+        self.theme.setCurrentIndex(self.theme.findData("system"))
+        self.font_family.setCurrentFont(QFont(str(defaults["ui.font.family"])))
+        _set_combo_value(self.font_weight, defaults["ui.font.weight"])
+        _set_combo_value(self.hover_font_weight, defaults["ui.font.hover.weight"])
+        self.font_italic.setChecked(bool(defaults["ui.font.italic"]))
+        self.hover_font_italic.setChecked(bool(defaults["ui.font.hover.italic"]))
+        for key, control in (
+            ("ui.font.size", self.font_size), ("ui.style.corner_radius_px", self.corner_radius),
+            ("ui.layout.margin_px", self.common_margin), ("ui.layout.padding_px", self.common_padding),
+            ("ui.layout.spacing_px", self.common_spacing), ("ui.layout.sidebar_spacing_px", self.sidebar_spacing),
+            ("ui.layout.sidebar_item_height_px", self.sidebar_item_height), ("ui.layout.form_row_spacing_px", self.form_row_spacing),
+            ("ui.layout.section_spacing_px", self.section_spacing), ("ui.layout.dialog_spacing_px", self.dialog_spacing),
+            ("ui.component.input_height_px", self.input_height), ("ui.component.button_height_px", self.button_height),
+            ("ui.component.input_padding_px", self.input_padding),
+            ("ui.component.table_row_height_px", self.table_row_height),
+        ):
+            control.setValue(int(defaults[key]))
+        for name, value in self.theme_manager.default_colors("system").items():
+            self.color_fields[name].setText(value)
+        self._font_size_user_changed = False
+        self._reset_to_defaults = True
+        self._save()
+
     def _update_font_size_limits(self) -> None:
         window = self._font_window or self.window()
         minimum_size, maximum_size = self.theme_manager.font_size_limits(window)
@@ -503,7 +637,11 @@ class _AppearanceSettings(_SettingsForm):
             field = self.color_fields[name]
             if QColor(field.text()).name() == QColor(previous_defaults[name]).name():
                 field.setText(selected_defaults[name])
+        self.color_fields["border"].setText(
+            self.theme_manager.saved_colors(selected)["border"]
+        )
         self._previous_theme = selected
+        self._refresh_settings_table()
 
     def _choose_color(self, field: QLineEdit) -> None:
         selected = QColorDialog.getColor(QColor(field.text()), self)
@@ -541,8 +679,26 @@ class _AppearanceSettings(_SettingsForm):
             "ui.layout.margin_px": self.common_margin.value(),
             "ui.layout.padding_px": self.common_padding.value(),
             "ui.layout.spacing_px": self.common_spacing.value(),
-            **{f"ui.colors.{name}": value for name, value in colors.items()},
+            "ui.layout.sidebar_spacing_px": self.sidebar_spacing.value(),
+            "ui.layout.sidebar_item_height_px": self.sidebar_item_height.value(),
+            "ui.layout.form_row_spacing_px": self.form_row_spacing.value(),
+            "ui.layout.section_spacing_px": self.section_spacing.value(),
+            "ui.layout.dialog_spacing_px": self.dialog_spacing.value(),
+            "ui.component.input_height_px": self.input_height.value(),
+            "ui.component.input_padding_px": self.input_padding.value(),
+            "ui.component.button_height_px": self.button_height.value(),
+            "ui.component.table_row_height_px": self.table_row_height.value(),
+            **{f"ui.colors.{name}": value for name, value in colors.items() if name != "border"},
         }
+        selected_theme = str(values["ui.theme"])
+        values[f"ui.colors.border.{selected_theme}"] = colors["border"]
+        if getattr(self, "_reset_to_defaults", False):
+            values.update(
+                {
+                    f"ui.colors.border.{theme}": self.theme_manager.default_colors(theme)["border"]
+                    for theme in ("system", "light", "dark")
+                }
+            )
         before = {
             "theme": self.setting("ui.theme", "system"),
             "font_family": self.setting("ui.font.family", "Segoe UI"),
@@ -552,17 +708,32 @@ class _AppearanceSettings(_SettingsForm):
             "hover_font_weight": self.setting("ui.font.hover.weight", 600),
             "hover_font_italic": self.setting("ui.font.hover.italic", False),
             "corner_radius": self.setting("ui.style.corner_radius_px", 8),
-            "common_margin": self.setting("ui.layout.margin_px", 4),
+            "common_margin": self.setting("ui.layout.margin_px", 1),
             "common_padding": self.setting("ui.layout.padding_px", 8),
-            "common_spacing": self.setting("ui.layout.spacing_px", 8),
+            "common_spacing": self.setting("ui.layout.spacing_px", 4),
+            "sidebar_spacing": self.setting("ui.layout.sidebar_spacing_px", 2),
+            "sidebar_item_height": self.setting("ui.layout.sidebar_item_height_px", 34),
+            "form_row_spacing": self.setting("ui.layout.form_row_spacing_px", 10),
+            "section_spacing": self.setting("ui.layout.section_spacing_px", 14),
+            "dialog_spacing": self.setting("ui.layout.dialog_spacing_px", 12),
+            "input_height": self.setting("ui.component.input_height_px", 38),
+            "input_padding": self.setting("ui.component.input_padding_px", 8),
+            "button_height": self.setting("ui.component.button_height_px", 36),
+            "table_row_height": self.setting("ui.component.table_row_height_px", 40),
             **{
                 f"color_{name}": self.setting(
-                    f"ui.colors.{name}",
+                    f"ui.colors.{name}.{selected_theme}" if name == "border" else f"ui.colors.{name}",
                     self.theme_manager.default_colors(
-                        str(self.configuration_service.get_setting("ui.theme") or "system")
+                        selected_theme
                     )[name],
                 )
                 for _, name in self._COLORS
+            },
+            **{
+                f"border_{theme}": self.configuration_service.get_setting(
+                    f"ui.colors.border.{theme}"
+                )
+                for theme in ("system", "light", "dark")
             },
         }
         after = {
@@ -577,7 +748,21 @@ class _AppearanceSettings(_SettingsForm):
             "common_margin": values["ui.layout.margin_px"],
             "common_padding": values["ui.layout.padding_px"],
             "common_spacing": values["ui.layout.spacing_px"],
+            "sidebar_spacing": values["ui.layout.sidebar_spacing_px"],
+            "sidebar_item_height": values["ui.layout.sidebar_item_height_px"],
+            "form_row_spacing": values["ui.layout.form_row_spacing_px"],
+            "section_spacing": values["ui.layout.section_spacing_px"],
+            "dialog_spacing": values["ui.layout.dialog_spacing_px"],
+            "input_height": values["ui.component.input_height_px"],
+            "input_padding": values["ui.component.input_padding_px"],
+            "button_height": values["ui.component.button_height_px"],
+            "table_row_height": values["ui.component.table_row_height_px"],
             **{f"color_{name}": value for name, value in colors.items()},
+            **{
+                f"border_{theme}": values[f"ui.colors.border.{theme}"]
+                for theme in ("system", "light", "dark")
+                if f"ui.colors.border.{theme}" in values
+            },
         }
         saved = self.save(
             "appearance",
@@ -589,6 +774,7 @@ class _AppearanceSettings(_SettingsForm):
             self.configuration_service.get_setting(key) == value for key, value in values.items()
         )
         if saved or persisted:
+            self._reset_to_defaults = False
             self._saved_font_size = selected_font_size
             self._font_size_user_changed = False
             self.theme_manager.apply(
@@ -598,6 +784,7 @@ class _AppearanceSettings(_SettingsForm):
                 values["ui.font.size"],
                 self.window(),
             )
+            self._refresh_settings_table()
 
 
 class _DatabaseSettings(_SettingsForm):

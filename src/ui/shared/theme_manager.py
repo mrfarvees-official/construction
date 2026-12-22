@@ -6,13 +6,17 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from PySide6.QtGui import QColor, QFont, QPalette
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QLayout, QTableWidget, QWidget
 
 from src.core.local_settings import LOCAL_SETTINGS
 from src.services.configuration_service import ConfigurationService
 
 _LIGHT_COLORS = {
-    name: str(LOCAL_SETTINGS[f"ui.colors.{name}"][0])
+    name: str(
+        LOCAL_SETTINGS[
+            f"ui.colors.border.light" if name == "border" else f"ui.colors.{name}"
+        ][0]
+    )
     for name in (
         "accent",
         "background",
@@ -40,7 +44,6 @@ _COLOR_KEYS = {
     "surface": "ui.colors.surface",
     "text": "ui.colors.text",
     "muted_text": "ui.colors.muted_text",
-    "border": "ui.colors.border",
     "hover": "ui.colors.hover",
     "hover_text": "ui.colors.hover_text",
 }
@@ -66,16 +69,18 @@ class ThemeManager:
 
     def default_colors(self, theme: str) -> dict[str, str]:
         if theme == "system":
-            return {
+            result = {
                 "accent": _LIGHT_COLORS["accent"],
                 "background": self._system_palette.color(QPalette.ColorRole.Window).name(),
                 "surface": self._system_palette.color(QPalette.ColorRole.Base).name(),
                 "text": self._system_palette.color(QPalette.ColorRole.WindowText).name(),
                 "muted_text": self._system_palette.color(QPalette.ColorRole.PlaceholderText).name(),
-                "border": self._system_palette.color(QPalette.ColorRole.Mid).name(),
+                "border": "#D0D5DD",
                 "hover": _LIGHT_COLORS["hover"],
                 "hover_text": _LIGHT_COLORS["hover_text"],
             }
+            result["border"] = self._system_palette.color(QPalette.ColorRole.Mid).name()
+            return result
         return dict(_DARK_COLORS if theme == "dark" else _LIGHT_COLORS)
 
     def apply_saved(self, window: QWidget | None = None) -> None:
@@ -118,6 +123,18 @@ class ThemeManager:
             ):
                 value = None
             colors[name] = value if value is not None else theme_defaults[name]
+        border_key = f"ui.colors.border.{theme}"
+        border = self.configuration_service.get_setting(border_key)
+        if not isinstance(border, str):
+            legacy = self.configuration_service.get_setting("ui.colors.border")
+            active_theme = self.configuration_service.get_setting("ui.theme") or "system"
+            if (
+                theme == active_theme
+                and isinstance(legacy, str)
+                and QColor(legacy).name() != QColor(_LIGHT_COLORS["border"]).name()
+            ):
+                border = legacy
+        colors["border"] = border if isinstance(border, str) else theme_defaults["border"]
         return colors
 
     def style_preferences(self) -> dict[str, object]:
@@ -128,9 +145,18 @@ class ThemeManager:
             "hover_font_weight": 600,
             "hover_font_italic": False,
             "corner_radius": 8,
-            "margin": 4,
+            "margin": 1,
             "padding": 8,
-            "spacing": 8,
+            "spacing": 4,
+            "sidebar_spacing": 2,
+            "sidebar_item_height": 34,
+            "form_row_spacing": 10,
+            "section_spacing": 14,
+            "dialog_spacing": 12,
+            "input_height": 38,
+            "input_padding": 8,
+            "button_height": 36,
+            "table_row_height": 40,
         }
         setting_keys = {
             "font_weight": "ui.font.weight",
@@ -141,6 +167,15 @@ class ThemeManager:
             "margin": "ui.layout.margin_px",
             "padding": "ui.layout.padding_px",
             "spacing": "ui.layout.spacing_px",
+            "sidebar_spacing": "ui.layout.sidebar_spacing_px",
+            "sidebar_item_height": "ui.layout.sidebar_item_height_px",
+            "form_row_spacing": "ui.layout.form_row_spacing_px",
+            "section_spacing": "ui.layout.section_spacing_px",
+            "dialog_spacing": "ui.layout.dialog_spacing_px",
+            "input_height": "ui.component.input_height_px",
+            "input_padding": "ui.component.input_padding_px",
+            "button_height": "ui.component.button_height_px",
+            "table_row_height": "ui.component.table_row_height_px",
         }
         values = {name: self.configuration_service.get_setting(key) for name, key in setting_keys.items()}
         weights = (400, 500, 600, 700, 800)
@@ -153,7 +188,7 @@ class ThemeManager:
                 result[name] = value if isinstance(value, bool) else default
             else:
                 result[name] = (
-                    min(32, max(0, value))
+                    min(64, max(0, value))
                     if isinstance(value, int) and not isinstance(value, bool)
                     else default
                 )
@@ -214,6 +249,7 @@ class ThemeManager:
         self._preferred_font_size = requested_size
         self._active_colors = resolved
         self._style_preferences = self.style_preferences()
+        self.app.setProperty("ui_table_row_height", int(self._style_preferences["table_row_height"]))
         self._apply_font_size(requested_size, window, force=True)
 
     def _apply_font_size(
@@ -234,6 +270,25 @@ class ThemeManager:
                 self.app.setStyleSheet(
                     _application_style(self._active_colors, size, self._style_preferences)
                 )
+                for table in self.app.findChildren(QTableWidget):
+                    table.verticalHeader().setDefaultSectionSize(
+                        int(self._style_preferences["table_row_height"])
+                    )
+                self.app.setProperty(
+                    "ui_table_row_height", int(self._style_preferences["table_row_height"])
+                )
+                for top_level in self.app.topLevelWidgets():
+                    for layout in top_level.findChildren(QLayout):
+                        role = layout.property("uiSpacingRole")
+                        if role == "section":
+                            layout.setSpacing(int(self._style_preferences["section_spacing"]))
+                        elif role == "dialog":
+                            layout.setSpacing(int(self._style_preferences["dialog_spacing"]))
+                        elif role == "form-row" and hasattr(layout, "setVerticalSpacing"):
+                            layout.setVerticalSpacing(int(self._style_preferences["form_row_spacing"]))
+                    sidebar = top_level.findChild(QWidget, "sidebar")
+                    if sidebar is not None and sidebar.layout() is not None:
+                        sidebar.layout().setSpacing(int(self._style_preferences["sidebar_spacing"]))
             self._applied_font_size = size
         return size
 
@@ -252,9 +307,16 @@ def _application_style(
     common_margin = int(style["margin"])
     corner_radius = int(style["corner_radius"])
     common_spacing = int(style["spacing"])
+    dialog_spacing = int(style["dialog_spacing"])
+    sidebar_item_height = int(style["sidebar_item_height"])
+    input_height = int(style["input_height"])
+    input_padding = int(style["input_padding"])
+    button_height = int(style["button_height"])
+    table_row_height = int(style["table_row_height"])
     hover_weight = int(style["hover_font_weight"])
     hover_italic = "italic" if style["hover_font_italic"] else "normal"
-    minimum_height = round(font_size * 2.2)
+    minimum_height = input_height
+    button_minimum_height = button_height
     small_font_size = max(8, round(font_size * 0.9))
     body_font_size = max(8, round(font_size * 1.3))
     heading_font_size = max(12, round(font_size * 2.5))
@@ -331,6 +393,52 @@ def _application_style(
     QLabel#mutedText {{ font-size: {body_font_size}px; }}
     QLabel[status="error"] {{ color: #B42318; }}
     QLabel[status="success"] {{ color: #067647; }}
+    QDialog {{
+        color: {colors["text"]};
+        background: {colors["surface"]};
+        min-width: 680px;
+    }}
+    QDialog QLabel {{ background: transparent; }}
+    QDialog QLabel#mutedText {{ color: {colors["muted_text"]}; }}
+    QDialog QFormLayout QLabel {{ color: {colors["muted_text"]}; font-weight: 600; }}
+    QDialog QScrollArea {{
+        background: {colors["background"]};
+        border: 1px solid {colors["border"]};
+        border-radius: {corner_radius}px;
+    }}
+    QDialog QDialogButtonBox {{
+        border-top: 1px solid {colors["border"]};
+        padding-top: {dialog_spacing}px;
+        margin-top: {dialog_spacing}px;
+    }}
+    QDialogButtonBox QPushButton {{ min-width: 88px; }}
+    QDialogButtonBox QPushButton:default {{
+        color: {colors["accent_text"]};
+        background: {colors["accent"]};
+        border-color: {colors["accent"]};
+        font-weight: 600;
+    }}
+    QDialogButtonBox QPushButton:default:hover {{
+        color: {colors["hover_text"]};
+        background: {colors["hover"]};
+    }}
+    QGroupBox {{
+        color: {colors["text"]};
+        background: {colors["background"]};
+        border: 1px solid {colors["border"]};
+        border-radius: {corner_radius}px;
+        margin-top: {body_font_size}px;
+        padding: {vertical_padding * 2}px;
+        font-weight: 600;
+    }}
+    QGroupBox::title {{ subcontrol-origin: margin; left: {horizontal_padding}px; padding: 0 6px; }}
+    QMessageBox {{
+        color: {colors["text"]};
+        background: {colors["surface"]};
+        min-width: 480px;
+    }}
+    QMessageBox QLabel {{ color: {colors["text"]}; min-width: 280px; }}
+    QMessageBox QPushButton {{ min-width: 88px; }}
     QPushButton {{
         color: {colors["text"]};
         background: {colors["surface"]};
@@ -338,7 +446,7 @@ def _application_style(
         border-radius: {corner_radius}px;
         padding: {vertical_padding}px {horizontal_padding}px;
         margin: {common_margin}px;
-        min-height: {minimum_height}px;
+        min-height: {button_minimum_height}px;
     }}
     QPushButton:hover {{
         color: {colors["hover_text"]};
@@ -371,7 +479,9 @@ def _application_style(
         border: 0;
         background: transparent;
         text-align: left;
-        padding: {vertical_padding}px {horizontal_padding}px;
+        padding: 4px {horizontal_padding}px;
+        min-height: {sidebar_item_height}px;
+        margin: 0px;
     }}
     QPushButton#sidebarNav:hover {{
         color: {colors["hover_text"]};
@@ -384,11 +494,13 @@ def _application_style(
         background: {colors["surface"]};
         border: 1px solid {colors["border"]};
         border-radius: {corner_radius}px;
-        padding: {vertical_padding}px {horizontal_padding}px;
+        padding: {input_padding}px;
         margin: {common_margin}px;
         min-height: {minimum_height}px;
         selection-background-color: {colors["accent"]};
     }}
+    QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus,
+    QAbstractSpinBox:focus {{ border: 1px solid {colors["accent"]}; }}
     QTableWidget {{
         color: {colors["text"]};
         background: {colors["surface"]};
@@ -402,6 +514,7 @@ def _application_style(
         selection-color: {colors["accent_text"]};
     }}
     QTableWidget::item {{
+        min-height: {max(20, table_row_height - vertical_padding * 2)}px;
         padding: {vertical_padding}px {horizontal_padding}px;
         border-bottom: 1px solid {colors["border"]};
     }}
