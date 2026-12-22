@@ -18,20 +18,27 @@ class ConstructionRecordsService:
         self._check(actor, resource, "view")
         rows = self.data.list(resource)
         if resource == "projects":
+            locations = {row["id"]: row for row in self.data.list("worklocations")}
             customers = {row["id"]: row["full_name"] for row in self.data.list("customers")}
-            locations = {row["id"]: row["address_line1"] for row in self.data.list("worklocations")}
             for row in rows:
-                row["customer_name"] = customers.get(row["customer_id"], "")
-                row["location_label"] = locations.get(row["worklocation_id"], "")
+                location = locations.get(row["worklocation_id"], {})
+                row["customer_name"] = customers.get(location.get("customer_id"), "")
+                row["customer_id"] = location.get("customer_id")
+                row["location_label"] = location.get("address_line1", "")
         return rows
 
     def save(self, actor: AuthenticatedUser, resource: str, record_id: int | None, values: dict) -> None:
         action = "update" if record_id is not None else "create"
         self._check(actor, resource, action)
+        if resource == "worklocations" and self.data.get("customers", values["customer_id"]) is None:
+            raise ValueError("Choose a customer in this company.")
         if resource == "projects":
-            for table, key in (("customers", "customer_id"), ("worklocations", "worklocation_id")):
-                if self.data.get(table, values[key]) is None:
-                    raise ValueError("Choose a customer and worklocation in this company.")
+            location = self.data.get("worklocations", values["worklocation_id"])
+            if location is None:
+                raise ValueError("Choose a worklocation in this company.")
+            selected_customer = values.pop("customer_id", location["customer_id"])
+            if selected_customer != location["customer_id"]:
+                raise ValueError("Choose a worklocation that belongs to the selected customer.")
         before = self.data.get(resource, record_id) if record_id is not None else None
         with self.audit.track(resource=resource, action=action, record_id=record_id, actor_id=actor.id, before=before) as event:
             if record_id is None:

@@ -57,6 +57,7 @@ class DashboardView(QWidget):
     ) -> None:
         super().__init__()
         self.user = user
+        self.configuration_service = configuration_service
         self.authorization = authorization
         self.audit_log = audit_log
         self.theme_manager = theme_manager or ThemeManager(configuration_service)
@@ -108,7 +109,8 @@ class DashboardView(QWidget):
         sidebar.setFixedWidth(SIDEBAR_WIDTH)
         layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(16, 22, 16, 16)
-        layout.setSpacing(4)
+        sidebar_spacing = self.configuration_service.get_setting("ui.layout.sidebar_spacing_px")
+        layout.setSpacing(sidebar_spacing if isinstance(sidebar_spacing, int) else 2)
         brand = QLabel("CONSTRUCTION")
         brand.setObjectName("brand")
         subtitle = QLabel("PROJECT MANAGEMENT")
@@ -120,6 +122,8 @@ class DashboardView(QWidget):
         section.setObjectName("sectionLabel")
         layout.addWidget(section)
         for name, _ in _NAVIGATION:
+            if name in ("Worklocations", "Projects"):
+                continue
             resource_key = name.casefold().replace(" ", "_")
             if self.authorization and not self.authorization.can(
                 self.user.roles, resource_key, "view", user_id=self.user.id
@@ -131,6 +135,39 @@ class DashboardView(QWidget):
             button.clicked.connect(self._on_navigation_clicked)
             self.navigation_buttons[name] = button
             layout.addWidget(button)
+
+        project_children = []
+        for name in ("Worklocations", "Projects"):
+            resource_key = name.casefold()
+            if self.authorization and not self.authorization.can(
+                self.user.roles, resource_key, "view", user_id=self.user.id
+            ):
+                continue
+            project_children.append(name)
+        if project_children:
+            group_button = QPushButton("▾  Projects")
+            group_button.setObjectName("sidebarNav")
+            group_button.setCheckable(True)
+            group_button.setChecked(True)
+            group_button.setCursor(Qt.CursorShape.PointingHandCursor)
+            layout.addWidget(group_button)
+            child_buttons = []
+            for name in project_children:
+                button = QPushButton("    " + name)
+                button.setObjectName("sidebarNav")
+                button.setProperty("pageName", name)
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                button.clicked.connect(self._on_navigation_clicked)
+                self.navigation_buttons[name] = button
+                layout.addWidget(button)
+                child_buttons.append(button)
+
+            def toggle_project_group(expanded: bool) -> None:
+                group_button.setText(("▾" if expanded else "▸") + "  Projects")
+                for child in child_buttons:
+                    child.setVisible(expanded)
+
+            group_button.toggled.connect(toggle_project_group)
 
         layout.addStretch(1)
         separator = QFrame()
@@ -191,7 +228,8 @@ class DashboardView(QWidget):
     def _on_navigation_clicked(self) -> None:
         button = self.sender()
         if isinstance(button, QPushButton):
-            self._show_page(button.text())
+            page_name = button.property("pageName") or button.text()
+            self._show_page(str(page_name).strip())
 
     def _add_page(self, name: str, page: QWidget) -> None:
         self.pages[name] = page
