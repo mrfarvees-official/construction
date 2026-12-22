@@ -35,6 +35,7 @@ from src.ui.features.users.user_management_view import (
     _ContentFitTableWidget,
     _typed_confirmation,
 )
+from src.ui.shared.searchable_combo_box import SearchableComboBox
 
 _RESOURCES = {
     "users": "Users",
@@ -88,6 +89,11 @@ class VerificationSettingsView(QWidget):
         intro.setObjectName("mutedText")
         intro.setWordWrap(True)
         layout.addWidget(intro)
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText("Search verification rules by area, field, check, or message")
+        self.search.textChanged.connect(self._filter_rules)
+        layout.addWidget(self.search)
         self.table = _ContentFitTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
             ["Area", "Field", "Check", "Setting", "Failure message", "Mode"]
@@ -136,7 +142,18 @@ class VerificationSettingsView(QWidget):
                 item.setData(Qt.ItemDataRole.UserRole, rule["id"])
                 self.table.setItem(row, column, item)
         self.table.fit_columns()
+        self._filter_rules(self.search.text())
         self._update_controls()
+
+    def _filter_rules(self, query: str) -> None:
+        needle = query.strip().casefold()
+        for row in range(self.table.rowCount()):
+            matches = not needle or any(
+                needle in (self.table.item(row, column).text().casefold()
+                           if self.table.item(row, column) is not None else "")
+                for column in range(self.table.columnCount())
+            )
+            self.table.setRowHidden(row, not matches)
 
     def _selected(self) -> dict | None:
         row = self.table.currentRow()
@@ -221,13 +238,11 @@ class _VerificationRuleDialog(QDialog):
         form = QFormLayout(content)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
 
-        self.resource = QComboBox()
-        self.resource.setEditable(True)
+        self.resource = SearchableComboBox()
         for key, label in _RESOURCES.items():
             self.resource.addItem(label, key)
-        self.field = QComboBox()
-        self.field.setEditable(True)
-        self.rule_type = QComboBox()
+        self.field = SearchableComboBox()
+        self.rule_type = SearchableComboBox()
         for key in sorted(RULE_TYPES, key=lambda value: _RULE_LABELS[value]):
             self.rule_type.addItem(_RULE_LABELS[key], key)
         self.rule_value = QLineEdit()

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from src.services.auth_service import AuthenticatedUser
 from src.services.company_profile_service import CompanyProfileService
+from src.ui.shared.searchable_combo_box import SearchableComboBox
 
 _INDUSTRIES = (
     "Construction",
@@ -61,8 +62,7 @@ class CompanyProfileDialog(QDialog):
         self._add_line("legal_name", "Registered legal name")
         self._add_line("registration_number", "Company registration number")
         self._add_line("tax_identifier", "Tax identification number")
-        self.industry = QComboBox()
-        self.industry.setEditable(True)
+        self.industry = SearchableComboBox()
         self.industry.addItems(_INDUSTRIES)
         self.form.addRow("Industry", self.industry)
         self._add_line("contact_email", "Company contact email")

@@ -28,6 +28,7 @@ from src.ui.features.users.user_management_view import (
     _ContentFitTableWidget,
     _typed_confirmation,
 )
+from src.ui.shared.searchable_combo_box import SearchableComboBox
 
 
 class PermissionManagementDialog(QDialog):
@@ -46,10 +47,15 @@ class PermissionManagementDialog(QDialog):
         layout.setSpacing(12)
 
         subject_form = QFormLayout()
-        self.subject_combo = QComboBox()
+        self.subject_combo = SearchableComboBox()
         subject_form.addRow("Apply permissions to", self.subject_combo)
         layout.addLayout(subject_form)
 
+        self.policy_search = QLineEdit()
+        self.policy_search.setClearButtonEnabled(True)
+        self.policy_search.setPlaceholderText("Search permissions by area, activity, access, or condition")
+        self.policy_search.textChanged.connect(self._filter_policies)
+        layout.addWidget(self.policy_search)
         self.policy_table = _ContentFitTableWidget(0, 4)
         self.policy_table.setHorizontalHeaderLabels(
             ["Area", "Activity", "Access", "When"]
@@ -74,15 +80,15 @@ class PermissionManagementDialog(QDialog):
         self.editor = QGroupBox("Permission details")
         editor_layout = QVBoxLayout(self.editor)
         policy_form = QFormLayout()
-        self.resource_combo = QComboBox()
+        self.resource_combo = SearchableComboBox()
         self.resource_combo.addItem("All areas", "*")
         for key, label in service.resource_options():
             self.resource_combo.addItem(label, key)
-        self.action_combo = QComboBox()
+        self.action_combo = SearchableComboBox()
         self.action_combo.addItem("All activities", "*")
         for key, label in service.action_options():
             self.action_combo.addItem(label, key)
-        self.effect_combo = QComboBox()
+        self.effect_combo = SearchableComboBox()
         self.effect_combo.addItem("Grant access", "allow")
         self.effect_combo.addItem("Block access", "deny")
         policy_form.addRow("Area", self.resource_combo)
@@ -207,7 +213,18 @@ class PermissionManagementDialog(QDialog):
                 item.setData(Qt.ItemDataRole.UserRole + 1, policy["editable_conditions"])
                 self.policy_table.setItem(row, column, item)
         self.policy_table.fit_columns()
+        self._filter_policies(self.policy_search.text())
         self._update_controls()
+
+    def _filter_policies(self, query: str) -> None:
+        needle = query.strip().casefold()
+        for row in range(self.policy_table.rowCount()):
+            matches = not needle or any(
+                needle in (self.policy_table.item(row, column).text().casefold()
+                           if self.policy_table.item(row, column) is not None else "")
+                for column in range(self.policy_table.columnCount())
+            )
+            self.policy_table.setRowHidden(row, not matches)
 
     def _update_controls(self) -> None:
         row = self.policy_table.currentRow()
@@ -340,12 +357,12 @@ class _ConditionRow(QWidget):
         self.choices = choices
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.field = QComboBox()
+        self.field = SearchableComboBox()
         self.field.addItems(list(choices))
-        self.operator = QComboBox()
+        self.operator = SearchableComboBox()
         self.operator.addItem("is", "is")
         self.operator.addItem("is not", "is_not")
-        self.value_combo = QComboBox()
+        self.value_combo = SearchableComboBox()
         self.remove_button = QPushButton("Remove")
         layout.addWidget(self.field, 2)
         layout.addWidget(self.operator, 1)
@@ -357,11 +374,14 @@ class _ConditionRow(QWidget):
         if initial:
             self.field.setCurrentText(initial["field"])
             self._select_data(self.operator, initial["operator"])
-            self._select_data(self.value, initial["value"])
+            self._select_data(self.value_combo, initial["value"])
         else:
             self._update_values(self.field.currentText())
 
     def _update_values(self, field: str) -> None:
+        if field not in self.choices:
+            self.value_combo.clear()
+            return
         selected = self.value_combo.currentData()
         self.value_combo.clear()
         _, options = self.choices[field]

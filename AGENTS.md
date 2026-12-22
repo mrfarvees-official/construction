@@ -157,10 +157,34 @@
   Settings' Appearance tab must apply saved theme and color values across all
   existing and newly opened panels; avoid hard-coded foreground/background
   colors in feature views.
+- Define user-facing spacing, sizing, typography, and component color defaults
+  in local UI settings and apply them through the shared theme manager. Give
+  components separate controls when their spacing or size needs differ; do not
+  reuse one broad margin or spacing value for unrelated layouts. Keep border
+  colors theme-specific and provide an Appearance reset that restores defaults
+  while showing both default and current values.
 - Arrange Appearance controls in paired left/right setting columns, and keep
   dropdown and numeric stepper indicators visible in every theme.
 - Scale input padding with the selected font, and derive font-size limits from
   the current window and available display dimensions.
+- Make every new popup window follow the shared polished dialog styling in
+  `src/ui/shared/theme_manager.py`. Use a clear title and short description,
+  grouped and consistently aligned fields, comfortable spacing, and a clear
+  primary action with a secondary cancel action. Keep long dialog forms inside
+  a content-sized scroll area, size dialogs for their content and current
+  screen, and verify that controls do not overlap at smaller window sizes.
+  Avoid feature-specific hard-coded colors; popup windows must follow the
+  selected application theme like the rest of the UI.
+- Size create and edit dialogs to fit their content vertically, up to the
+  available screen height; keep excess content scrollable on short displays.
+  Dropdown popups must be at least as wide as their input control.
+- Make popup dropdowns searchable with case-insensitive, contains-style matching
+  so long option lists can be filtered by typing. Keep selection constrained to
+  listed options unless the field explicitly supports custom values, and reject
+  unmatched text before saving.
+- Give each resource list a search or filter control that searches its useful
+  displayed fields. Keep filtering responsive for large lists and preserve
+  read-only table cells.
 
 ## Business tenant isolation
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -26,6 +27,7 @@ from src.services.auth_service import AuthenticatedUser
 from src.services.permission_management_service import PermissionManagementService
 from src.services.role_management_service import RoleManagementService
 from src.services.user_management_service import UserManagementService
+from src.ui.shared.searchable_combo_box import SearchableComboBox
 
 
 class UserManagementView(QWidget):
@@ -51,6 +53,11 @@ class UserManagementView(QWidget):
         users_layout.setSpacing(12)
         self.tabs.addTab(users_page, "Users")
 
+        self.user_search = QLineEdit()
+        self.user_search.setClearButtonEnabled(True)
+        self.user_search.setPlaceholderText("Search users by name, email, role, or status")
+        self.user_search.textChanged.connect(self._filter_users)
+        users_layout.addWidget(self.user_search)
         self.table = _ContentFitTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Name", "Email", "Roles", "Status"])
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -150,7 +157,18 @@ class UserManagementView(QWidget):
                 item.setData(Qt.ItemDataRole.UserRole, user["id"])
                 self.table.setItem(row, column, item)
         self.table.fit_columns()
+        self._filter_users(self.user_search.text())
         self._update_controls()
+
+    def _filter_users(self, query: str) -> None:
+        needle = query.strip().casefold()
+        for row in range(self.table.rowCount()):
+            matches = not needle or any(
+                needle in (self.table.item(row, column).text().casefold()
+                           if self.table.item(row, column) is not None else "")
+                for column in range(self.table.columnCount())
+            )
+            self.table.setRowHidden(row, not matches)
 
     def _selected(self) -> tuple[int, dict[str, object]] | None:
         row = self.table.currentRow()
@@ -312,7 +330,7 @@ class UserManagementView(QWidget):
         self.refresh()
 
     def _role_dropdown(self, selected: str) -> QComboBox:
-        dropdown = QComboBox()
+        dropdown = SearchableComboBox()
         subjects = self.service.data.list("subjects", {"subject_type": "role"})
         for row in subjects:
             if row.get("enabled", True):
@@ -336,6 +354,11 @@ class _RolesPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 12, 0, 0)
         layout.setSpacing(12)
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText("Search roles by name, type, users, or policies")
+        self.search.textChanged.connect(self._filter_roles)
+        layout.addWidget(self.search)
         hint = QLabel(
             "Built-in roles cannot be changed. Custom roles start with no permissions until policies are assigned."
         )
@@ -400,7 +423,18 @@ class _RolesPanel(QWidget):
                 item.setData(Qt.ItemDataRole.UserRole + 1, role["built_in"])
                 self.table.setItem(index, column, item)
         self.table.fit_columns()
+        self._filter_roles(self.search.text())
         self._update_controls()
+
+    def _filter_roles(self, query: str) -> None:
+        needle = query.strip().casefold()
+        for row in range(self.table.rowCount()):
+            matches = not needle or any(
+                needle in (self.table.item(row, column).text().casefold()
+                           if self.table.item(row, column) is not None else "")
+                for column in range(self.table.columnCount())
+            )
+            self.table.setRowHidden(row, not matches)
 
     def _selected(self) -> tuple[int, bool] | None:
         row = self.table.currentRow()
@@ -505,7 +539,9 @@ class _ContentFitTableWidget(QTableWidget):
         self.setItemDelegate(_ReadOnlyItemDelegate(self))
         self.setWordWrap(False)
         self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        self.verticalHeader().setDefaultSectionSize(40)
+        app = QApplication.instance()
+        row_height = app.property("ui_table_row_height") if app is not None else None
+        self.verticalHeader().setDefaultSectionSize(row_height if isinstance(row_height, int) else 40)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
