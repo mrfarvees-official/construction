@@ -15,6 +15,8 @@ _MANAGERS = frozenset({"admin", "system_developer"})
 _RESOURCES = {
     "dashboard": "Dashboard",
     "projects": "Projects",
+    "customers": "Customers",
+    "worklocations": "Worklocations",
     "work_orders": "Work orders",
     "schedule": "Schedule",
     "team": "Team",

@@ -8,6 +8,7 @@ from src.infrastructure.database.business import (
     audit_models,  # noqa: F401
     company_models,  # noqa: F401
     pbac_models,  # noqa: F401
+    project_models,  # noqa: F401
     verification_models,  # noqa: F401
     user_models,  # noqa: F401
     tenant_models,  # noqa: F401

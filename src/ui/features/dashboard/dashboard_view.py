@@ -27,12 +27,17 @@ from src.services.company_profile_service import CompanyProfileService
 from src.services.configuration_service import ConfigurationService
 from src.ui.features.settings.settings_view import SettingsView
 from src.services.user_management_service import UserManagementService
+from src.services.construction_records_service import ConstructionRecordsService
+from src.ui.features.projects.records_view import RecordsView
 from src.ui.features.users.user_management_view import UserManagementView
 from src.ui.shared.theme_manager import ThemeManager
 
 SIDEBAR_WIDTH = 248
 _NAVIGATION = (
     ("Dashboard", "Dashboard"),
+    ("Customers", "Customer records"),
+    ("Worklocations", "Project locations"),
+    ("Projects", "Construction projects"),
     ("Users", "Company users"),
 )
 
@@ -70,10 +75,11 @@ class DashboardView(QWidget):
         root.addWidget(self.page_stack, 1)
 
         self._add_page("Dashboard", _OverviewPage(user.full_name))
-        for name, description in _NAVIGATION[1:]:
-            if name == "Users":
-                continue
-            self._add_page(name, _PlaceholderPage(name, description))
+        if authorization is not None:
+            records_service = ConstructionRecordsService(authorization.data_controller, audit_log, authorization)
+            for name, resource in (("Customers", "customers"), ("Worklocations", "worklocations"), ("Projects", "projects")):
+                if authorization.can(user.roles, resource, "view", user_id=user.id):
+                    self._add_page(name, RecordsView(user, records_service, resource))
         self._add_page(
             "Settings",
             SettingsView(

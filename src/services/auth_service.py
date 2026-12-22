@@ -167,7 +167,7 @@ class AuthenticationService:
                 "subject_id": subject["id"], "resource_key": "*", "action_key": "*",
                 "effect": "allow", "enabled": True,
             })
-        for resource_key, display_name in (("users", "Users"), ("company_profiles", "Company information"), ("verifications", "Verifications"), ("subjects", "Roles"), ("policies", "Permissions")):
+        for resource_key, display_name in (("users", "Users"), ("company_profiles", "Company information"), ("verifications", "Verifications"), ("subjects", "Roles"), ("policies", "Permissions"), ("customers", "Customers"), ("worklocations", "Worklocations"), ("projects", "Projects")):
             self.data_controller.create("resources", {"resource_key": resource_key, "display_name": display_name, "enabled": True})
         for action_key in ("view", "create", "update", "delete", "login"):
             self.data_controller.create("actions", {"action_key": action_key, "display_name": action_key.title(), "enabled": True})
