@@ -501,7 +501,7 @@ def _application_style(
     }}
     QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus,
     QAbstractSpinBox:focus {{ border: 1px solid {colors["accent"]}; }}
-    QTableWidget {{
+    QTableWidget, QTableView {{
         color: {colors["text"]};
         background: {colors["surface"]};
         alternate-background-color: {colors["background"]};
@@ -510,19 +510,31 @@ def _application_style(
         border-right: 1px solid {colors["border"]};
         border-bottom: 1px solid {colors["border"]};
         border-radius: {corner_radius}px;
+        outline: none;
         selection-background-color: {colors["accent"]};
         selection-color: {colors["accent_text"]};
     }}
     QTableWidget::item {{
         min-height: {max(20, table_row_height - vertical_padding * 2)}px;
         padding: {vertical_padding}px {horizontal_padding}px;
+        border-radius: 0px;
         border-bottom: 1px solid {colors["border"]};
     }}
-    QTableWidget::item:selected {{
-        color: {colors["text"]};
-        background: {colors["hover"]};
+    QTableWidget::item:selected, QTableView::item:selected {{
+        color: {colors["accent_text"]};
+        background: {colors["accent"]};
+        border: 0px;
+        border-radius: 0px;
     }}
-    QTableWidget::item:focus {{ border: 0; outline: 0; }}
+    QTableWidget::item:selected:!active, QTableView::item:selected:!active {{
+        color: {colors["accent_text"]};
+        background: {colors["accent"]};
+    }}
+    QTableWidget::item:focus, QTableView::item:focus {{
+        border: 0px;
+        border-radius: 0px;
+        outline: none;
+    }}
     QHeaderView::section {{
         color: {colors["text"]};
         background: {colors["background"]};

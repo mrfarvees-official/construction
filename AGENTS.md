@@ -158,6 +158,9 @@
   content cannot fit in the available width instead of clipping text.
 - Keep table cells read-only by default. Do not enable direct in-cell editing
   unless the user explicitly requests it for a specific table or field.
+- Use theme-aware selection background and contrasting text colors for table
+  rows and cells. Remove rounded focus outlines from individual table cells;
+  selection must not draw an inner border inside the table.
 - Keep application-wide theme and palette behavior in the shared UI layer.
   Settings' Appearance tab must apply saved theme and color values across all
   existing and newly opened panels; avoid hard-coded foreground/background
